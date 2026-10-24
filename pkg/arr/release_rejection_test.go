@@ -82,3 +82,18 @@ func TestCacheRejectionHashRequiresUnambiguousIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestUnavailableReleaseIsDefiniteWithoutLosingCacheRejection(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusGone} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"message":"Release no longer available"}`)
+		}))
+		service := testService(Arr{Host: server.URL, Token: "secret", Type: Radarr})
+		err := service.GrabRelease(t.Context(), "arr", Release{GUID: "expired", IndexerID: 1, Payload: json.RawMessage(`{"guid":"expired"}`)})
+		server.Close()
+		if !errors.Is(err, ErrReleaseUnavailable) || errors.Is(err, ErrMutationOutcomeUnknown) {
+			t.Fatalf("status=%d err=%v", status, err)
+		}
+	}
+}

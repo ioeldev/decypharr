@@ -19,6 +19,9 @@ import (
 // It must never be inferred from a timeout, an empty history, or a generic 5xx.
 var ErrReleaseNotCached = errors.New("release rejected by download client: torrent not cached")
 
+// ErrReleaseUnavailable means Arr refused a release that is no longer available.
+var ErrReleaseUnavailable = errors.New("release is no longer available in Arr")
+
 const maxReleaseErrorBytes = 64 * 1024
 
 func (s *Service) submitRelease(ctx context.Context, instance Arr, release Release) error {
@@ -50,6 +53,9 @@ func (s *Service) submitRelease(ctx context.Context, instance Arr, release Relea
 		return &CacheRejectionError{InfoHash: cacheRejectionHash(body)}
 	}
 	failure := fmt.Errorf("grab release %q: arr returned %s", release.Title, resp.Status)
+	if readErr == nil && len(body) <= maxReleaseErrorBytes && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
+		return fmt.Errorf("%w: %w", ErrReleaseUnavailable, failure)
+	}
 	if readErr != nil || resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout {
 		return UnknownMutationOutcome(failure, 0)
 	}

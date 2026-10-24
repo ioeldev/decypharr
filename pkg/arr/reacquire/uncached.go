@@ -364,7 +364,9 @@ func (s *Service) dispatchUncached(ctx context.Context, job Job) error {
 		if current.Uncached.Phase == UncachedDownloading || current.Uncached.Phase == UncachedWaiting {
 			return nil
 		}
-		if current.Uncached.Phase == UncachedDispatching && errors.Is(err, arr.ErrReleaseNotCached) {
+		// The authorization gate was never consumed and Arr explicitly refused
+		// the release. No uncached submission can have started for this reservation.
+		if current.Uncached.Phase == UncachedDispatching && (errors.Is(err, arr.ErrReleaseNotCached) || errors.Is(err, arr.ErrReleaseUnavailable)) {
 			_, updateErr := s.updateObservedJob(current, current.Status, func(next *Job) {
 				next.Uncached.Phase = UncachedWaiting
 				next.Uncached.Reserved = false

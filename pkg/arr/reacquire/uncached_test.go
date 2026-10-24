@@ -321,3 +321,59 @@ func (progress *fallbackProgress) UpdateDurable(status Status, mutate func(*Job)
 	}
 	return nil
 }
+
+func TestUncachedUnavailableReleaseReleasesOnlyUnconsumedReservation(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		status   int
+		consumed bool
+		released bool
+	}{
+		{"not found", 404, false, true},
+		{"gone", 410, false, true},
+		{"uncertain server failure", 503, false, false},
+		{"accepted without receipt", 201, false, false},
+		{"authorization consumed before 404", 404, true, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var service *Service
+			var selected Job
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if scenario.consumed {
+					instance, _ := service.arrs.Get(selected.ArrName)
+					if _, err := service.ConsumeUncachedAuthorization(instance, selected.Uncached.SelectedHash); err != nil {
+						t.Error(err)
+					}
+				}
+				w.WriteHeader(scenario.status)
+				fmt.Fprint(w, `{"message":"Release not available"}`)
+			}))
+			defer server.Close()
+			var job Job
+			service, job, _ = recoveryFixture(t, server.URL)
+			config.Get().Repair.UncachedRecoveryFallback = true
+			job = waitingFallback(t, service, job)
+			selected, _, _ = service.reserveUncached(job)
+			if err := service.dispatchUncached(t.Context(), selected); err != nil {
+				t.Fatal(err)
+			}
+			current, _ := service.Job(job.ID)
+			if current.Uncached.Reserved == scenario.released {
+				t.Fatalf("reservation=%v released=%v", current.Uncached.Reserved, scenario.released)
+			}
+			if !scenario.released {
+				if current.Status != StatusNeedsAttention {
+					t.Fatal("uncertain result lost attention state")
+				}
+				return
+			}
+			if current.Uncached.Phase != UncachedWaiting {
+				t.Fatal("rejected release did not return to capacity queue")
+			}
+			next, available, err := service.reserveUncached(current)
+			if err != nil || !available || next.Uncached.SelectedHash != strings.Repeat("b", 40) || next.RetryCount != selected.RetryCount {
+				t.Fatalf("next=%+v available=%v err=%v", next.Uncached, available, err)
+			}
+		})
+	}
+}
