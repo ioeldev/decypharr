@@ -13,6 +13,7 @@ import RepairNavigation from '../../components/repair-navigation';
 import RecoveryQueue from '../../components/recovery-queue';
 import RecoveryJob from './components/recovery-job';
 import ManualRecovery from './components/manual-recovery';
+import ClearRepairQueue from './components/clear-repair-queue';
 import BindingIndex from './components/binding-index';
 
 export default function RecoveryPage() {
@@ -39,6 +40,7 @@ export default function RecoveryPage() {
       />
       <RepairNavigation />
       <RecoveryQueue />
+      <ClearRepairQueue />
       <div className="flex gap-3 flex-wrap">
         <Button onClick={() => void jobs.refetch()} variant="secondary" size="sm">
           Refresh

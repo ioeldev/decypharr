@@ -155,3 +155,34 @@ func (s *Server) handleArrMediaDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	utils.JSONResponse(w, details, http.StatusOK)
 }
+
+func (s *Server) handlePreviewClearRepairQueue(w http.ResponseWriter, r *http.Request) {
+	service := s.manager.ArrService()
+	if service == nil {
+		http.Error(w, "Recovery unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	utils.JSONResponse(w, map[string][]string{"ids": service.ClearableRepairJobs()}, http.StatusOK)
+}
+
+func (s *Server) handleClearRepairQueue(w http.ResponseWriter, r *http.Request) {
+	service := s.manager.ArrService()
+	if service == nil {
+		http.Error(w, "Recovery unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.ConfigDefault.NewDecoder(r.Body).Decode(&body); err != nil || len(body.IDs) == 0 {
+		http.Error(w, "Job IDs are required", http.StatusBadRequest)
+		return
+	}
+	result, err := service.ClearRepairQueue(body.IDs)
+	if err != nil {
+		s.logger.Error().Err(err).Msg("Failed to clear repair queue")
+		http.Error(w, "Could not clear the entire repair queue; refresh to check remaining jobs", http.StatusInternalServerError)
+		return
+	}
+	utils.JSONResponse(w, result, http.StatusOK)
+}

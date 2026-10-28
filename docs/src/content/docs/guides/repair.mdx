@@ -149,6 +149,19 @@ does not authorize a second simultaneous recovery for the same media.
 A daily sample read reduces the time a broken link can remain undetected. It does
 not guarantee continuous playback availability or validate an entire media file.
 
+## Clearing queued repairs
+
+In **Recovery Jobs**, **Clear Repair Queue** previews the number of queued repairs
+and scheduled retries that can be cancelled. Confirming cancels only those jobs
+that are still eligible. Cancelled jobs remain in history, survive restart, and
+release their media guards. Library findings are preserved.
+
+Jobs already claimed by a worker, active searches/downloads/imports, uncertain
+Arr actions, and unfinished uncached recoveries are preserved. Manual and
+stream-triggered recoveries are outside this action. Clearing does not pause the
+queue or stop an audit: automatic repair can enqueue broken files again. Pause
+new recoveries and stop the audit separately if needed.
+
 ## Repair dispatch queue
 
 **Fix broken** and auto-repair enqueue durable Arr recovery jobs. Completing the

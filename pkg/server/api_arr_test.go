@@ -36,6 +36,8 @@ func TestArrReacquireRoutesRequireAuthentication(t *testing.T) {
 		path   string
 	}{
 		{method: http.MethodGet, path: "/api/arr/reacquire/queue"},
+		{method: http.MethodGet, path: "/api/arr/reacquire/queue/clear"},
+		{method: http.MethodPost, path: "/api/arr/reacquire/queue/clear"},
 		{method: http.MethodPost, path: "/api/arr/reacquire/queue"},
 		{method: http.MethodGet, path: "/api/arr/media/details?arr=tv-sonarr&media=9"},
 		{method: http.MethodGet, path: "/api/arr/reacquire/jobs"},

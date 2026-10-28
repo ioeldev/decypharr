@@ -279,6 +279,11 @@ func (s *Service) run(ctx context.Context) {
 				break
 			}
 			s.jobsMu.Lock()
+			current, exists := s.jobs[job.ID]
+			if !exists || current.Revision != job.Revision || current.Status != job.Status {
+				s.jobsMu.Unlock()
+				continue
+			}
 			s.executing[job.ID] = job
 			s.jobsMu.Unlock()
 			s.wg.Go(func() {
@@ -512,6 +517,11 @@ func (s *Service) updateJobState(id string, status Status, mutate func(*Job), du
 	s.jobsMu.Lock()
 	defer s.jobsMu.Unlock()
 
+	return s.updateJobStateLocked(id, status, mutate, durable, expected)
+}
+
+// Caller holds jobsMu so eligibility checks and durable transitions are atomic.
+func (s *Service) updateJobStateLocked(id string, status Status, mutate func(*Job), durable bool, expected *Job) (Job, error) {
 	original, ok := s.jobs[id]
 	if !ok {
 		return Job{}, fmt.Errorf("reacquire job %q not found", id)

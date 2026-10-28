@@ -24,6 +24,7 @@ try {
     '/api/repair/status': { enabled: true, health_counts: {}, next_run_at: '' },
     '/api/repair/health': [{ entry_name: 'broken-entry', display_name: 'Broken media file with a long name', failure_reason: 'Provider no longer has a readable copy', status: 'broken', last_checked_at: '2026-10-18T12:00:00Z' }],
     '/api/repair/runs': [{ id: 'run', started_at: '2026-10-18', status: 'completed', source: 'fix-broken:all', stats: { repaired: 1668 } }],
+    '/api/arr/reacquire/queue/clear': { ids: ['queued-1', 'retry-2'] },
     '/api/arr/reacquire/queue': { paused: false, queued: 3, in_flight: 2, max_active: 10, searching: 1, search_workers: 3, total: 8, status_counts: { queued: 3, waiting_for_download: 1, waiting_for_import: 1, ready: 2, failed: 1 }, search_cooldowns: { shows: '2026-10-18T12:00:00Z' } },
     '/api/arr/reacquire/jobs': [{ id: 'job', status: 'needs_attention', arrName: 'shows', retryReason: 'no_download', createdAt: '2026-10-18', bindings: [{ arrName: 'shows', arrType: 'sonarr', seriesId: 9, episodeIds: [100], libraryPath: '/tv/Show/Season 1/Show.S01E01.mkv' }] }],
     '/api/arr/media/details': { title: 'Canonical Show', episodes: [{ id: 100, seasonNumber: 2, episodeNumber: 3 }] },
@@ -52,6 +53,7 @@ try {
       assert.ok(url.pathname.startsWith(`${prefix}/`), 'API prefix');
       if (request.method() !== 'GET') {
         mutations.push({ path, body: request.postData(), method: request.method() });
+        if (path === '/api/arr/reacquire/queue/clear') return route.fulfill({ json: { cancelled: 1, skipped: 1 } });
         if (path === '/api/config') Object.assign(configuration, request.postDataJSON());
         if (path === '/api/arr/reacquire/queue') Object.assign(fixtures[path], request.postDataJSON());
         if (path === '/api/repair/run' && rejectHealthCheck) {
@@ -201,6 +203,10 @@ try {
         assert.equal(await page.locator('article').count(), 1);
       }
       if (path === '/repair/reacquire') {
+        await page.getByRole('button', { name: 'Clear Repair Queue', exact: true }).click();
+        await page.getByText('1 repair jobs cancelled. 1 jobs skipped because they changed or are no longer eligible.', { exact: true }).waitFor();
+        const clearedQueue = mutations.findLast(mutation => mutation.path === '/api/arr/reacquire/queue/clear');
+        assert.deepEqual(JSON.parse(clearedQueue.body), { ids: ['queued-1', 'retry-2'] });
         await page.getByRole('link', { name: 'Canonical Show · S02E03' }).waitFor();
         const jobDetails = page.getByRole('button', { name: 'Details for job job', exact: true });
         assert.equal(await jobDetails.getAttribute('aria-expanded'), 'false');
