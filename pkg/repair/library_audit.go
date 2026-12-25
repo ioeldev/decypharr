@@ -12,13 +12,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sirrobot01/decypharr/internal/config"
 	"github.com/sirrobot01/decypharr/pkg/arr"
 	"github.com/sirrobot01/decypharr/pkg/storage"
-	"golang.org/x/sync/errgroup"
 )
 
 const librarySampleBytes = 64 * 1024
@@ -72,11 +70,15 @@ func (r *Service) boundedLibraryIO(ctx context.Context, timeout time.Duration, p
 	if ctx.Err() != nil {
 		return libraryProbeResult{storage.HealthUnknown, "library_read_timeout"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if !r.acquireLibraryProbe(ctx) {
+	// Waiting behind a stalled worker must not consume the next file's read budget.
+	waitCtx, stopWaiting := context.WithTimeout(ctx, timeout)
+	acquired := r.acquireLibraryProbe(waitCtx)
+	stopWaiting()
+	if !acquired {
 		return libraryProbeResult{storage.HealthUnknown, "library_io_busy"}
 	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	result := make(chan libraryProbeResult, 1)
 	go func() {
 		defer r.releaseLibraryProbe()
@@ -164,8 +166,24 @@ func (r *Service) libraryMountReady(ctx context.Context) libraryProbeResult {
 	})
 }
 
-func (r *Service) collectLibraryAuditFiles(ctx context.Context, opts RunOptions) ([]*storage.EntryHealth, error) {
-	var out []*storage.EntryHealth
+type librarySeason struct {
+	arrName        string
+	arrFingerprint string
+	seriesID       int
+	seasonNumber   int
+}
+
+func seasonOf(file *storage.BrokenFile) librarySeason {
+	return librarySeason{file.ArrName, file.ArrFingerprint, file.MediaID, file.SeasonNumber}
+}
+
+type librarySelection struct {
+	files       []*storage.EntryHealth
+	seasonSizes map[librarySeason]int
+}
+
+func (r *Service) collectLibraryAuditFiles(ctx context.Context, opts RunOptions) (*librarySelection, error) {
+	selection := &librarySelection{seasonSizes: make(map[librarySeason]int)}
 	if len(opts.LibraryEntries) > 0 {
 		seen := make(map[string]bool)
 		for _, key := range opts.LibraryEntries {
@@ -182,9 +200,9 @@ func (r *Service) collectLibraryAuditFiles(ctx context.Context, opts RunOptions)
 					return nil, err
 				}
 			}
-			out = append(out, health)
+			selection.files = append(selection.files, health)
 		}
-		return out, nil
+		return selection, nil
 	}
 	for _, instance := range r.eligibleArrs(r.cfg().Arrs) {
 		if instance.Type != arr.Sonarr && instance.Type != arr.Radarr {
@@ -225,11 +243,16 @@ func (r *Service) collectLibraryAuditFiles(ctx context.Context, opts RunOptions)
 			}
 			if instance.Type == arr.Sonarr {
 				broken.MediaID = file.SeriesID
+				// A season replacement can also remove fresh and unprobed files.
+				selection.seasonSizes[seasonOf(&broken)]++
 			}
 			if len(file.EpisodeIDs) > 0 {
 				broken.EpisodeID = file.EpisodeIDs[0]
 			}
-			if old := prior[libraryMediaKey(broken)]; old != nil {
+			mediaKey := libraryMediaKey(broken)
+			if old := prior[mediaKey]; old != nil && (instance.Type == arr.Radarr || len(broken.EpisodeIDs) > 0) {
+				// Reuse a historical incident once, even if Arr returned duplicate mappings.
+				delete(prior, mediaKey)
 				h = old
 				key = h.EntryName
 				seen[key] = true
@@ -243,7 +266,7 @@ func (r *Service) collectLibraryAuditFiles(ctx context.Context, opts RunOptions)
 			// Do this in the bounded worker during probing, never on the API goroutine.
 			h.LibraryFile = &broken
 			h.DisplayName = filepath.Base(filepath.Dir(file.Path)) + " / " + filepath.Base(file.Path)
-			out = append(out, h)
+			selection.files = append(selection.files, h)
 		}
 		// Remove results for files the Arr no longer owns after a completed
 		// enumeration (for example the old ID after a successful replacement).
@@ -274,11 +297,21 @@ func (r *Service) collectLibraryAuditFiles(ctx context.Context, opts RunOptions)
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b *storage.EntryHealth) int { return strings.Compare(a.EntryName, b.EntryName) })
-	return out, nil
+	// A new sweep should reach the files an interrupted audit never got to.
+	slices.SortFunc(selection.files, func(first, second *storage.EntryHealth) int {
+		if order := first.LastCheckedAt.Compare(second.LastCheckedAt); order != 0 {
+			return order
+		}
+		return strings.Compare(first.EntryName, second.EntryName)
+	})
+	return selection, nil
 }
 
 func (r *Service) auditOneLibraryFile(ctx context.Context, h *storage.EntryHealth) libraryProbeResult {
+	return r.readLibraryFile(ctx, h, "")
+}
+
+func (r *Service) readLibraryFile(ctx context.Context, h *storage.EntryHealth, sampleJobID string) libraryProbeResult {
 	broken := *h.LibraryFile
 	result := r.boundedLibraryIO(ctx, libraryProbeTimeout, func() libraryProbeResult {
 		// Keep filesystem access in this worker; bind storage after it exits.
@@ -292,8 +325,12 @@ func (r *Service) auditOneLibraryFile(ctx context.Context, h *storage.EntryHealt
 		}
 		return value
 	})
-	// Never access the worker's local data after a timeout: it may still be writing.
-	if result.reason != "library_read_timeout" && result.reason != "library_io_busy" {
+	// Cancellation and slot exhaustion say nothing about this file. Keep its prior state.
+	if ctx.Err() != nil || result.reason == "library_io_busy" {
+		return result
+	}
+	// A timed-out filesystem worker may still be writing its local copy.
+	if result.reason != "library_read_timeout" {
 		if broken.TargetPath != "" {
 			name := filepath.Base(filepath.Dir(broken.TargetPath))
 			if item, err := r.storage.GetEntryItem(name); err == nil && item != nil {
@@ -310,6 +347,7 @@ func (r *Service) auditOneLibraryFile(ctx context.Context, h *storage.EntryHealt
 		h.LibraryFile = &broken
 		h.Protocol = broken.Protocol
 	}
+	h.PackSampleJobID = sampleJobID
 	h.Status = result.status
 	h.FailureReason = result.reason
 	h.FileCount = 1
@@ -331,100 +369,6 @@ func (r *Service) auditOneLibraryFile(ctx context.Context, h *storage.EntryHealt
 	}
 	r.saveHealth(h)
 	return result
-}
-
-func (r *Service) executeLibraryAudit(ctx context.Context, run *storage.RepairRun, opts RunOptions, stop *repairStopState) {
-	autoRepair := r.cfg().AutoRepair
-	if opts.AutoRepair != nil {
-		autoRepair = *opts.AutoRepair
-	}
-	files, err := r.collectLibraryAuditFiles(ctx, opts)
-	if ctx.Err() != nil {
-		r.finishCancelledRepairSweep(ctx, run, stop, autoRepair, "library audit cancelled during selection", nil)
-		return
-	}
-	if err != nil {
-		r.finalizeRun(run, storage.RepairRunFailed, err.Error(), "")
-		return
-	}
-	if len(files) == 0 {
-		r.finalizeRun(run, storage.RepairRunCompleted, "", "")
-		return
-	}
-	if ready := r.libraryMountReady(ctx); ready.status != storage.HealthHealthy {
-		if ctx.Err() != nil {
-			r.finishCancelledRepairSweep(ctx, run, stop, autoRepair, "library audit cancelled during mount check", nil)
-			return
-		}
-		r.finalizeRun(run, storage.RepairRunFailed, ready.reason, "")
-		return
-	}
-	run.Stats.Candidates = len(files)
-	run.Stage = storage.RepairStageProbing
-	r.saveRun(run)
-	var mu sync.Mutex
-	var names []string
-	var repairMu sync.Mutex
-	g, probeCtx := errgroup.WithContext(ctx)
-	g.SetLimit(r.workers())
-	for _, group := range groupLibraryAuditFiles(files, r.cfg().ReplaceWholeSeason) {
-		if probeCtx.Err() != nil {
-			break
-		}
-		g.Go(func() error {
-			for index, health := range group {
-				if probeCtx.Err() != nil {
-					return probeCtx.Err()
-				}
-				result := r.auditOneLibraryFile(probeCtx, health)
-				mu.Lock()
-				names = append(names, health.EntryName)
-				run.Stats.Probed++
-				switch result.status {
-				case storage.HealthHealthy:
-					run.Stats.Healthy++
-				case storage.HealthBroken:
-					run.Stats.Broken++
-				default:
-					run.Stats.Unknown++
-				}
-				r.saveRun(run)
-				mu.Unlock()
-				if result.reason == "library_read_timeout" || result.reason == "library_io_busy" {
-					return fmt.Errorf("%s: audit stopped to avoid accumulating blocked filesystem reads", result.reason)
-				}
-				if autoRepair && health.Status == storage.HealthBroken {
-					// Several files may belong to the same torrent. Preserve serial
-					// restoration/submission while allowing unrelated probes to run.
-					repairMu.Lock()
-					if probeCtx.Err() == nil {
-						r.healBrokenEntry(probeCtx, run, &mu, health)
-					}
-					repairMu.Unlock()
-				}
-				if health.Status == storage.HealthBroken && index+1 < len(group) && probeCtx.Err() == nil {
-					// One confirmed incident is enough to replace this season. Leave
-					// unprobed files' health and check timestamps untouched.
-					mu.Lock()
-					run.Stats.SkippedSeason += len(group) - index - 1
-					r.saveRun(run)
-					mu.Unlock()
-					break
-				}
-			}
-			return nil
-		})
-	}
-	err = g.Wait()
-	if ctx.Err() != nil {
-		r.finishCancelledRepairSweep(ctx, run, stop, autoRepair, "library audit cancelled", names)
-		return
-	}
-	if err != nil {
-		r.finalizeRun(run, storage.RepairRunFailed, err.Error(), "")
-		return
-	}
-	r.finalizeRun(run, storage.RepairRunCompleted, "", "")
 }
 
 // Only confirmed defects can reach Arr deletion/search. This also prevents an
@@ -473,15 +417,8 @@ func (r *Service) restoreLibraryFile(ctx context.Context, broken storage.BrokenF
 // A worker reads each season sequentially so no sibling probe can start after a
 // confirmed failure. Unrelated seasons and movies keep using separate workers.
 func groupLibraryAuditFiles(files []*storage.EntryHealth, replaceWholeSeason bool) [][]*storage.EntryHealth {
-	type seasonKey struct {
-		arrName        string
-		arrFingerprint string
-		seriesID       int
-		seasonNumber   int
-	}
-
 	var groups [][]*storage.EntryHealth
-	seasonGroups := make(map[seasonKey]int)
+	seasonGroups := make(map[librarySeason]int)
 	for _, health := range files {
 		file := health.LibraryFile
 		if !replaceWholeSeason || file == nil || file.ArrKind != storage.ArrKindSonarr ||
@@ -490,7 +427,7 @@ func groupLibraryAuditFiles(files []*storage.EntryHealth, replaceWholeSeason boo
 			continue
 		}
 
-		key := seasonKey{file.ArrName, file.ArrFingerprint, file.MediaID, file.SeasonNumber}
+		key := seasonOf(file)
 		if index, exists := seasonGroups[key]; exists {
 			groups[index] = append(groups[index], health)
 			continue

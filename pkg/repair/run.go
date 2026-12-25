@@ -160,6 +160,19 @@ func notificationEventFor(status storage.RepairRunStatus) config.NotificationEve
 
 func discordContextFor(run *storage.RepairRun) string {
 	const dateFmt = "2006-01-02 15:04:05"
+	if report := run.LibraryReport; report != nil {
+		stats := run.Stats
+		message := fmt.Sprintf(
+			"**Library audit** · %s · %s\n%d of %d checked · %d skipped in affected seasons\n%d broken (%d new) · %d inconclusive (%d timed out)\n%d readable again · %d restored immediately · %d queued · %d repair errors",
+			run.Status, run.Trigger, stats.Probed, stats.Candidates, stats.SkippedSeason,
+			stats.Broken, report.NewBroken, stats.Unknown, report.Timeouts,
+			report.ReadableAgain, stats.Restored, stats.Queued, stats.RepairFailed,
+		)
+		if report.RepairsHeld {
+			message += "\n**Automatic repairs held.** Check the mount, provider and affected seasons before retrying."
+		}
+		return message
+	}
 	return fmt.Sprintf(
 		"\n**Run**: %s\n**Trigger**: %s\n**Source**: %s\n**Status**: %s\n**Started**: %s\n**Completed**: %s\n**Probed**: %d (broken: %d, repaired: %d)\n",
 		run.ID, run.Trigger, run.Source, run.Status,

@@ -20,10 +20,10 @@ try {
     '/api/torrents': { torrents: [], categories: [], total: 0, total_pages: 1 },
     '/api/config': configuration,
     '/api/browse/': { entries: [], total: 0, total_pages: 1 },
-    '/api/repair/config': { enabled: true },
+    '/api/repair/config': { enabled: true, library_audit: true },
     '/api/repair/status': { enabled: true, health_counts: { healthy: 12479, broken: 2, repairing: 4, unknown: 1 }, next_run_at: '2026-10-19T08:30:00Z' },
     '/api/repair/health': [{ entry_name: 'broken-entry', display_name: 'Broken media file with a long name', failure_reason: 'Provider no longer has a readable copy', status: 'broken', last_checked_at: '2026-10-18T12:00:00Z' }],
-    '/api/repair/runs': [{ id: 'audit', started_at: '2026-10-18T08:30:00Z', completed_at: '2026-10-18T08:42:00Z', status: 'completed', source: 'library-audit:no-auto-repair', stats: { probed: 12486, healthy: 12479, broken: 6, unknown: 1 } }, { id: 'run', started_at: '2026-10-18', status: 'completed', source: 'fix-broken:all', stats: { repaired: 1668 } }],
+    '/api/repair/runs': [{ id: 'audit', started_at: '2026-10-18T08:30:00Z', completed_at: '2026-10-18T08:42:00Z', status: 'completed', source: 'library-audit:ignore-last-checked', trigger: 'scheduled', library_report: { auto_repair: true, new_broken: 3, readable_again: 2 }, stats: { probed: 12486, healthy: 12479, broken: 6, unknown: 1, queued: 4, restored: 1 } }, { id: 'run', started_at: '2026-10-18', status: 'completed', source: 'fix-broken:all', stats: { repaired: 1668 } }],
     '/api/arr/reacquire/queue/clear': { ids: ['queued-1', 'retry-2'] },
     '/api/arr/reacquire/queue': { paused: false, queued: 3, in_flight: 2, max_active: 10, searching: 1, search_workers: 3, total: 8, status_counts: { queued: 3, waiting_for_download: 1, waiting_for_import: 1, ready: 2, failed: 1 }, search_cooldowns: { shows: '2026-10-18T12:00:00Z' } },
     '/api/arr/reacquire/jobs': [{ id: 'job', status: 'needs_attention', arrName: 'shows', retryReason: 'no_download', createdAt: '2026-10-18', bindings: [{ arrName: 'shows', arrType: 'sonarr', seriesId: 9, episodeIds: [100], libraryPath: '/tv/Show/Season 1/Show.S01E01.mkv' }] }],
@@ -88,7 +88,7 @@ try {
             return {
               label: title + (episode ? ' · ' + episode : ''), category, season,
               file: { arr_name: episode ? 'Sonarr' : 'Radarr', arr_kind: episode ? 'sonarr' : 'radarr', media_id: index < 2 ? 9 : index, source_path: sourcePath },
-              health: { entry_name: 'library:' + index, status: failure ? 'broken' : 'healthy', failure_reason: failure },
+              health: { entry_name: 'library:' + index, status: failure ? 'broken' : 'healthy', failure_reason: failure, pack_sample_job_id: index === 5 ? 'job-5' : undefined },
               job: status ? { id: index === 0 ? 'job' : 'job-' + index, status } : null,
             };
           });
@@ -162,6 +162,7 @@ try {
         assert.equal(await page.locator('form [name=protocol]').count(), 0, 'health check form stays off the page');
         await page.getByRole('button', { name: 'Run a health check', exact: true }).click();
         const healthCheck = page.getByRole('dialog', { name: 'Run a health check' });
+        await healthCheck.getByRole('radio', { name: /Provider check/ }).check();
         await healthCheck.getByLabel('Protocol', { exact: true }).selectOption('nzb');
         await healthCheck.getByLabel('Automatically repair', { exact: true }).check();
         await page.setViewportSize({ width: 320, height: 812 });
@@ -202,6 +203,9 @@ try {
       if (path === '/repair/library') {
         await page.getByText('Awaiting read check', { exact: true }).waitFor();
         await page.locator('article').getByText('Readable', { exact: true }).waitFor();
+        await page.getByText('Pack sample · Read check passed', { exact: true }).waitFor();
+        await page.getByText('New failures', { exact: true }).waitFor();
+        await page.getByRole('link', {name: /Next library audit/}).waitFor();
         await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
         await page.screenshot({animations: 'disabled', path: `/tmp/decypharr-library-audit-${prefix ? 'base' : 'root'}.png`,fullPage:true});
         await page.getByText('99.94%', { exact: true }).waitFor();
@@ -253,6 +257,12 @@ try {
         assert.equal(new URL(searched.url()).searchParams.get('status'), 'pending');
         await page.getByText('A distant finding', { exact: true }).waitFor({ state: 'attached' });
         assert.equal(await page.locator('article').count(), 1);
+        const runs = fixtures['/api/repair/runs'];
+        runs.unshift({ ...runs[0], id: 'held', stats: {probed: 1000, healthy: 900, broken: 80, unknown: 20}, library_report: {auto_repair: true, new_broken: 65, repairs_held: true} });
+        await page.reload();
+        await page.getByRole('alert').getByText('Automatic repairs held').waitFor();
+        await page.screenshot({ animations: 'disabled', path: `/tmp/decypharr-audit-held-${prefix ? 'base' : 'root'}.png` });
+        runs.shift();
       }
       if (path === '/repair/reacquire') {
         assert.equal(await page.getByRole('progressbar', { name: 'Imported recovery jobs' }).getAttribute('aria-valuenow'), '25');

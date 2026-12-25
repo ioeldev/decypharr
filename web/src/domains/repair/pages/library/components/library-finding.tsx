@@ -79,11 +79,13 @@ export default function LibraryFinding({
   }
   const jobStatus = stringValue(job?.status);
   const isResolved = finding.category === 'resolved';
-  const isImported = jobStatus === 'ready' && !isResolved;
+  const failedImportCheck = jobStatus === 'ready' && finding.category === 'attention';
+  const isImported = jobStatus === 'ready' && !isResolved && !failedImportCheck;
   const jobId = stringValue(job?.id);
   const title = mediaLabel(file, finding.label);
   const Icon = file.arr_kind === 'sonarr' ? Tv : Film;
   let status = jobStatus || stringValue(health?.status) || 'pending';
+  if (failedImportCheck) status = 'needs_attention';
   if (isResolved) status = 'readable';
   if (isPaused) status = 'suspended';
 
@@ -101,7 +103,9 @@ export default function LibraryFinding({
   const reason = health?.failure_reason
     ? failureLabel(health.failure_reason)
     : 'Awaiting a library read';
-  const diagnosis = health?.status === 'healthy' ? 'Read check passed' : reason;
+  const isPackSample = jobId !== '' && health?.pack_sample_job_id === jobId;
+  const readResult = health?.status === 'healthy' ? 'Read check passed' : reason;
+  const diagnosis = isPackSample ? `Pack sample · ${readResult}` : readResult;
   const jobLink = `/repair/reacquire?job=${encodeURIComponent(jobId)}`;
   const changedAt = findingChangedAt(finding);
 
@@ -170,7 +174,10 @@ export default function LibraryFinding({
       {job ? (
         <RecoverySteps status={jobStatus} readState={isResolved ? 'verified' : 'pending'} />
       ) : null}
-      <p className="break-words">{diagnosis}</p>
+      {isImported ? null : <p className="break-words">{diagnosis}</p>}
+      {isPackSample ? (
+        <p>One episode was sampled after import. Other episodes keep their own read results.</p>
+      ) : null}
       {job?.lastError ? (
         <p className="break-words text-destructive">{stringValue(job.lastError)}</p>
       ) : null}

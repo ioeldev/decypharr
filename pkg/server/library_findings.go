@@ -221,6 +221,19 @@ func newLibraryFinding(health *storage.EntryHealth, job *reacquire.Job, file sto
 		finding.Job = &summary
 	}
 	finding.Season = libraryFindingSeason(file)
+	if job != nil && job.Status == reacquire.StatusReady && health != nil {
+		sampled := health.PackSampleJobID != "" && health.PackSampleJobID == job.ID
+		hasImportTime := !job.CompletedAt.IsZero()
+		if !sampled && hasImportTime && health.LastCheckedAt.Before(job.CompletedAt) {
+			// A previous read cannot validate a new import of the same episode.
+			finding.Category = "active"
+			return finding
+		}
+		if (sampled || hasImportTime) && (health.Status == storage.HealthBroken || health.Status == storage.HealthUnknown) {
+			finding.Category = "attention"
+			return finding
+		}
+	}
 	if health != nil && health.Status == storage.HealthHealthy && !health.LastFailedAt.IsZero() && (job == nil || job.Status == "ready" || job.Status == "cancelled") {
 		finding.Category = "resolved"
 		return finding

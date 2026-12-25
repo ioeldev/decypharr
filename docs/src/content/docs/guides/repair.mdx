@@ -77,9 +77,16 @@ checking the season. Inconclusive reads do not trigger this shortcut.
 The mount must be available before probing starts (the built-in DFS mount must
 also expose its `version.txt` marker). An unavailable library parent directory,
 permission error or other inconclusive I/O result is **unknown**, not repairable.
-A timeout stops dispatch and cancels the other probes. Filesystem calls still
-blocked retain their worker slots, including across subsequent runs and changes
-to the worker setting, until they return.
+A single 30-second timeout counts as inconclusive. The other workers continue.
+Blocked filesystem calls retain their worker slots until they return, even across
+audits. If no slot becomes available within 30 seconds, the audit fails with
+`library_io_busy`. Files that never obtained a slot keep their old state.
+The next sweep starts with never-checked files, then the oldest checks. This
+also applies when **Scheduled Full Audit** includes recently checked files.
+
+After the scan, Decypharr retries transient open, stat, read and inconsistent-read
+errors once if the failure rate is below the safety thresholds. Only a successful
+read clears the uncertainty. It leaves timed-out calls alone until a later audit.
 
 A missing target, a file smaller than the sample, an incomplete read, or an HTML/XML
 error document becomes **broken** only if confirmed by a
@@ -91,7 +98,27 @@ Arr file IDs that disappear after replacement are removed after a successful
 library enumeration. Clear-broken clears audit findings without deleting files
 from the mount.
 
-With auto-repair enabled, or when **Repair all broken entries** is selected:
+### Automatic repair protection
+
+Library audits finish the initial scan before attempting repairs. Decypharr
+holds automatic repairs for that audit if any of the following apply.
+
+- At least five reads failed or were inconclusive and together they account
+  for 10% or more of the checked files.
+- At least 100 reads failed or were inconclusive, regardless of library size.
+- The estimated replacement scope reaches 100 files. With **Replace Whole
+  Season** enabled, this includes all imported files in each affected Sonarr
+  season enumerated by the scan, including fresh and skipped episodes.
+
+Check the mount, provider and affected seasons before requesting replacements.
+A hold affects new requests from this audit. It leaves existing jobs and
+explicit manual actions such as **Repair all broken entries** alone. Each
+new audit evaluates its own results. Use **Pause** in **Recovery jobs** to hold
+new queue dispatches separately.
+
+### Recovery sequence
+
+Automatic and manual library repairs follow the same steps.
 
 1. Recheck the mount and library path; skip replacement if it is readable again.
 2. If the symlink maps to an existing torrent, try the original torrent through
@@ -126,7 +153,9 @@ Content-Type: application/json
 
 ## Daily library audits
 
-For a daily full read audit, enable these repair settings:
+For a daily full read audit, start with these repair settings. Confirm a complete
+scan and review failures before enabling **Auto Repair**. A whole-season repair
+can remove playable episodes before a replacement is available.
 
 ```json
 {
@@ -134,7 +163,7 @@ For a daily full read audit, enable these repair settings:
   "schedule": "0 3 * * *",
   "library_audit": true,
   "scheduled_full_audit": true,
-  "auto_repair": true
+  "auto_repair": false
 }
 ```
 
@@ -147,6 +176,25 @@ does not authorize a second simultaneous recovery for the same media.
 
 A daily sample read reduces the time a broken link can remain undetected. It does
 not guarantee continuous playback availability or validate an entire media file.
+
+### Reading the daily report
+
+**Library audit** shows the last scan, including an incomplete or cancelled one.
+A targeted recheck stays in **Run history**. The report describes the state
+at scan time. The findings and recovery queue below it continue to change.
+
+- **New failures** counts newly confirmed breakages. An ongoing failure counts
+  once until a successful read.
+- **Readable again** counts previously broken files that passed the scan.
+  **Restored immediately** counts successful reads during the repair step.
+- **Queued** counts submissions, including reused jobs. **To review** counts
+  inconclusive results plus broken files neither restored nor queued by the run.
+
+For a confirmed Sonarr pack grab, the import observer samples one previously
+affected episode when the auditor is idle. A **Pack sample** result applies only
+to that file. Other episodes keep their own results until the next audit. An
+individual episode search or multiple observed downloads keep per-incident
+verification. A failed or inconclusive check after import appears in **Needs review**.
 
 ## Clearing queued repairs
 
@@ -233,8 +281,8 @@ as the older image/configuration.
 
 ### Library repair tracking
 
-Open **Repair** in the sidebar to see **Library audit**. The most recent completed
-audit shows the results at the time of the check. The filters below it count current
+Open **Repair** in the sidebar to see **Library audit**. The latest audit
+shows the results at the time of the check. The filters below it count current
 findings across all pages matching your search. Select a count to narrow the list.
 
 - **Needs review** covers failed jobs and jobs that require attention.
@@ -355,8 +403,11 @@ totals. Unavailable progress is marked stale and retried automatically.
 `stop_schedule` is useful when a repair sweep needs to finish (or get out of the way) before something else happens — for example, before your overnight maintenance window ends, or before peak-usage hours when probes would compete for bandwidth.
 
 - The repair sweep is cancelled at the next firing of `stop_schedule`, mid-probe if necessary. Entries not yet probed are left as they were before this repair sweep (their existing health and `next_check_due_at` are untouched, so they're picked up again on the next scheduled run).
-- The run is recorded as `completed` (not `cancelled`), with `cancel_reason` noting it was stopped by schedule.
-- What happens to entries this repair sweep *did* manage to probe and found broken is controlled by `auto_repair`, same as any other repair sweep:
+- A library audit stopped by schedule is recorded as `cancelled`. It keeps
+  completed checks and skips any final batch of automatic repairs. Previously
+  submitted jobs continue independently.
+- A provider sweep stopped by schedule is recorded as `completed`, with
+  `cancel_reason` indicating a scheduled stop. For files already found broken,
   - `auto_repair: true` uses Arr delete + re-search for eligible broken files.
   - `auto_repair: false` leaves them recorded as broken without triggering Arr repair.
 

@@ -9,7 +9,8 @@ export default function RunHistoryRow({ run }: { run: JsonObject }) {
   const startedAt = stringValue(run.started_at);
   const source = stringValue(run.source);
   const stats = objectValue(run.stats);
-  const title = runTitle(source);
+  const report = objectValue(run.library_report);
+  const title = report.targeted ? 'Library recheck' : runTitle(source);
   const summary = Object.entries(stats)
     .filter(
       ([name, count]) =>
@@ -30,10 +31,17 @@ export default function RunHistoryRow({ run }: { run: JsonObject }) {
           <p className="text-xs font-normal text-muted-foreground">{repairTime(startedAt)}</p>
         </div>
       }
-      description={summary || stringValue(run.stage)}
+      description={
+        report.repairs_held ? 'Automatic repairs held' : summary || stringValue(run.stage)
+      }
       status={<RepairStatus status={stringValue(run.status)} />}
     >
-      <RecordDetails value={stats} />
+      {report.repairs_held ? (
+        <p className="text-destructive">
+          Automatic repairs held. Review the audit results before replacing files.
+        </p>
+      ) : null}
+      <RecordDetails value={{ ...stats, ...report }} />
       <RepairDiagnostics value={run} />
     </RepairListRow>
   );

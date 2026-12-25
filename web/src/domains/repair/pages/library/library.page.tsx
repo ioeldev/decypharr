@@ -1,4 +1,4 @@
-import RecoveryOverview from './components/recovery-overview';
+import AuditOverview from './components/audit-overview';
 import { RotateCw, Search } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { objectValue, stringValue } from '@/shared/api/json-response';
@@ -11,7 +11,6 @@ import { NativeSelectOption, NativeSelect } from '@/shared/components/ui/native-
 import { libraryFindingsQuery } from '../../repair.queries';
 import { readPreference, savePreference } from '../../../../shared/browser/preferences';
 import { useEffect, useState } from 'react';
-import LatestAudit from './components/latest-audit';
 import { useQuery } from '@tanstack/react-query';
 import Pagination from '../../../../shared/components/pagination';
 import {
@@ -60,10 +59,7 @@ export default function LibraryPage() {
   const currentPage = snapshot.data?.page ?? page;
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="mb-1 grid gap-2 sm:mb-3 sm:gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <LatestAudit />
-        <RecoveryOverview />
-      </div>
+      <AuditOverview />
       <div className="flex flex-wrap items-center gap-2 sm:gap-y-4">
         <h2 className="mr-auto text-xl font-semibold max-sm:sr-only">Library findings</h2>
         <div className="relative w-full max-sm:order-first max-sm:basis-[calc(100%-3.25rem)] sm:max-w-xs">

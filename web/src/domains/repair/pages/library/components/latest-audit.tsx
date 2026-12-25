@@ -1,31 +1,23 @@
-import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CircleAlert, CircleHelp, ScanLine } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { numberValue, objectValue, stringValue } from '@/shared/api/json-response';
-import { Skeleton } from '@/shared/components/ui/skeleton';
-import { repairHistoryQuery } from '../../../repair.queries';
+import { numberValue, objectValue, type JsonObject } from '@/shared/api/json-response';
 import { repairTime } from '../../../repair-presentation';
 import { auditReadPercentage } from '../library-findings';
 
-export default function LatestAudit() {
-  const history = useQuery(repairHistoryQuery());
-
-  if (history.isPending) return <Skeleton className="min-h-44 rounded-2xl" />;
-  if (history.isError) return <p role="alert">{history.error.message}</p>;
-
-  const audit = history.data.find(
-    (run) => stringValue(run.source).startsWith('library-audit') && run.status === 'completed',
-  );
+export default function LatestAudit({ audit }: { audit?: JsonObject }) {
   const stats = objectValue(audit?.stats);
   const checked = numberValue(stats.probed);
-  const percent = auditReadPercentage(stats);
+  const candidates = numberValue(stats.candidates);
+  const percent = audit?.status === 'completed' ? auditReadPercentage(stats) : null;
 
   return (
     <section className="audit-summary @container relative isolate flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-2xl p-4 sm:p-5 lg:px-7 lg:py-6">
       <div className="flex min-w-0 flex-1 flex-col gap-2 sm:gap-4">
         <div className="flex items-center gap-2 text-sm font-medium">
           <ScanLine className="size-[18px] text-[var(--signal)]" />
-          <h2 className="tracking-normal">Last library audit</h2>
+          <h2 className="tracking-normal">
+            {audit?.trigger === 'scheduled' ? 'Last scheduled audit' : 'Last library audit'}
+          </h2>
           <Link
             className="rounded-md p-1 hover:bg-white/10"
             to="/repair?view=history"
@@ -41,7 +33,11 @@ export default function LatestAudit() {
                 <strong className="text-3xl font-semibold sm:text-4xl tracking-[-0.05em]">
                   {checked.toLocaleString()}
                 </strong>
-                <span className="text-sm text-white/75">files checked</span>
+                <span className="text-sm text-white/75">
+                  {candidates > checked
+                    ? `of ${candidates.toLocaleString()} checked`
+                    : 'files checked'}
+                </span>
               </p>
               <p className="mt-1 text-xs text-white/70">
                 {repairTime(audit.completed_at || audit.started_at)}

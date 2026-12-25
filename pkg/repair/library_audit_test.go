@@ -397,15 +397,21 @@ func TestLibraryAuditConcurrentCountsAndDuplicateSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantQueued := 0
-		if autoRepair {
-			wantQueued = 16
+		if saved.LibraryReport == nil || saved.LibraryReport.RepairsHeld != autoRepair {
+			t.Fatalf("expected automatic repairs to be held during a widespread failure: %+v", saved.LibraryReport)
 		}
-		if saved.Status != storage.RepairRunCompleted || saved.Stats.Candidates != 48 || saved.Stats.Probed != 48 || saved.Stats.Healthy != 16 || saved.Stats.Broken != 16 || saved.Stats.Unknown != 16 || saved.Stats.Queued != wantQueued {
+		wantNew := 16
+		if autoRepair {
+			wantNew = 0 // The previous check already found all 16 failures.
+		}
+		if saved.LibraryReport.NewBroken != wantNew {
+			t.Fatalf("new failures = %d, want %d", saved.LibraryReport.NewBroken, wantNew)
+		}
+		if saved.Status != storage.RepairRunCompleted || saved.Stats.Candidates != 48 || saved.Stats.Probed != 48 || saved.Stats.Healthy != 16 || saved.Stats.Broken != 16 || saved.Stats.Unknown != 16 || saved.Stats.Queued != 0 {
 			t.Fatalf("concurrent audit totals: %+v", saved)
 		}
-		if len(fake.libraryRequests) != wantQueued {
-			t.Fatalf("recovery submissions = %d, want %d", len(fake.libraryRequests), wantQueued)
+		if len(fake.libraryRequests) != 0 {
+			t.Fatalf("unsafe recovery submissions = %d", len(fake.libraryRequests))
 		}
 	}
 }
@@ -436,9 +442,13 @@ func TestLibraryIncidentSurvivesReplacementAndConcurrentPause(t *testing.T) {
 	if err := store.SaveEntryHealth(h); err != nil {
 		t.Fatal(err)
 	}
-	files, err := service.collectLibraryAuditFiles(t.Context(), RunOptions{IgnoreLastChecked: true})
-	if err != nil || len(files) != 1 || files[0].EntryName != h.EntryName || files[0].LibraryFile.ArrFileID != 43 {
-		t.Fatalf("replacement identity: %+v %v", files, err)
+	selection, err := service.collectLibraryAuditFiles(t.Context(), RunOptions{IgnoreLastChecked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := selection.files
+	if len(files) != 1 || files[0].EntryName != h.EntryName || files[0].LibraryFile.ArrFileID != 43 {
+		t.Fatalf("replacement identity: %+v", files)
 	}
 	// Pause after enumeration; persisting the probe must not overwrite the action.
 	if err := service.PauseLibraryIncident(h.EntryName, true); err != nil {

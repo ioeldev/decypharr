@@ -128,6 +128,13 @@ func (r *Service) VerifyLibraryRecovery(ctx context.Context, job reacquire.Job) 
 		}
 		return nil
 	})
+	samplePack := importedSeasonPack(job)
+	if samplePack {
+		// Prefer a recent failure over a historical incident in the same season.
+		slices.SortFunc(incidents, func(first, second *storage.EntryHealth) int {
+			return second.LastFailedAt.Compare(first.LastFailedAt)
+		})
+	}
 	for _, h := range incidents {
 		if ctx.Err() != nil {
 			return
@@ -135,8 +142,33 @@ func (r *Service) VerifyLibraryRecovery(ctx context.Context, job reacquire.Job) 
 		if err := r.refreshLibraryIncident(ctx, h); err != nil {
 			continue
 		}
+		if samplePack {
+			// A stale Arr response must not verify the old episode as a new pack.
+			if slices.ContainsFunc(job.Bindings, func(binding reacquire.Binding) bool {
+				return binding.ArrFileID == h.LibraryFile.ArrFileID
+			}) {
+				continue
+			}
+			r.readLibraryFile(ctx, h, job.ID)
+			return
+		}
 		r.auditOneLibraryFile(ctx, h)
 	}
+}
+
+// A season search can fall back to individual episodes. Only sample once
+// when we actually grabbed a pack and did not observe multiple downloads.
+func importedSeasonPack(job reacquire.Job) bool {
+	if job.ArrType != arr.Sonarr || job.Strategy != reacquire.StrategySeasonPackFirst ||
+		job.Status != reacquire.StatusReady || len(job.ReplacementDownloadIDs) > 1 {
+		return false
+	}
+	if job.Uncached != nil && job.Uncached.Phase == reacquire.UncachedComplete {
+		return job.Uncached.SelectedHash != "" && job.ReplacementDownloadID == job.Uncached.SelectedHash
+	}
+	return slices.ContainsFunc(job.Mutations, func(mutation reacquire.Mutation) bool {
+		return mutation.Kind == reacquire.MutationReleaseGrab && mutation.State == reacquire.MutationConfirmed
+	})
 }
 
 // LibraryIncidents retains unresolved and resolved findings, including old Arr

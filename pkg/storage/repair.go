@@ -62,21 +62,35 @@ type RepairRunStats struct {
 	RepairFailed int `json:"repair_failed"`
 }
 
+// LibraryAuditReport is absent on older sweeps and provider checks.
+// Changes describe reads in this run. Queued work can finish independently.
+type LibraryAuditReport struct {
+	Targeted      bool `json:"targeted,omitempty"`
+	AutoRepair    bool `json:"auto_repair"`
+	NewBroken     int  `json:"new_broken"`
+	ReadableAgain int  `json:"readable_again"`
+	Timeouts      int  `json:"timeouts"`
+	Retried       int  `json:"retried"`
+	RepairsHeld   bool `json:"repairs_held"`
+	RepairScope   int  `json:"repair_scope,omitempty"`
+}
+
 // RepairRun is the append-only history record produced by a single sweep.
 // Counters and stage are mutated live during the run so the status endpoint
 // can report progress without holding any in-memory state.
 type RepairRun struct {
-	ID           string           `json:"id"`
-	Trigger      RepairRunTrigger `json:"trigger"`
-	Status       RepairRunStatus  `json:"status"`
-	Stage        RepairRunStage   `json:"stage,omitempty"`
-	StartedAt    time.Time        `json:"started_at"`
-	UpdatedAt    time.Time        `json:"updated_at"`
-	CompletedAt  time.Time        `json:"completed_at"`
-	Stats        RepairRunStats   `json:"stats"`
-	Error        string           `json:"error,omitempty"`
-	CancelReason string           `json:"cancel_reason,omitempty"`
-	Source       string           `json:"source,omitempty"`
+	ID            string              `json:"id"`
+	Trigger       RepairRunTrigger    `json:"trigger"`
+	Status        RepairRunStatus     `json:"status"`
+	Stage         RepairRunStage      `json:"stage,omitempty"`
+	StartedAt     time.Time           `json:"started_at"`
+	UpdatedAt     time.Time           `json:"updated_at"`
+	CompletedAt   time.Time           `json:"completed_at"`
+	Stats         RepairRunStats      `json:"stats"`
+	LibraryReport *LibraryAuditReport `json:"library_report,omitempty"`
+	Error         string              `json:"error,omitempty"`
+	CancelReason  string              `json:"cancel_reason,omitempty"`
+	Source        string              `json:"source,omitempty"`
 }
 
 // NormalizeRepairStrategy maps user-supplied values to a known strategy.
@@ -239,8 +253,9 @@ type BrokenFile struct {
 // updated live during a sweep — once when probing starts, once when it
 // finishes.
 type EntryHealth struct {
-	EntryName   string `json:"entry_name"`
-	DisplayName string `json:"display_name,omitempty"`
+	EntryName       string `json:"entry_name"`
+	DisplayName     string `json:"display_name,omitempty"`
+	PackSampleJobID string `json:"pack_sample_job_id,omitempty"`
 	// LibraryFile retains identity for rechecks, even after a successful read.
 	LibraryPaused  bool            `json:"library_paused,omitempty"`
 	LibraryRemoved bool            `json:"library_removed,omitempty"`

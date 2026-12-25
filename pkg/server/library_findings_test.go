@@ -153,3 +153,24 @@ func TestLibraryFindingSortAcrossPages(t *testing.T) {
 		t.Fatal("scheduled retries must precede missing dates")
 	}
 }
+
+func TestLibraryFindingFailedPackSampleNeedsReview(t *testing.T) {
+	job := &reacquire.Job{ID: "pack", Status: reacquire.StatusReady}
+	health := &storage.EntryHealth{Status: storage.HealthUnknown, PackSampleJobID: job.ID}
+	if finding := newLibraryFinding(health, job, storage.BrokenFile{}); finding.Category != "attention" {
+		t.Fatalf("failed read hidden behind imported status: %+v", finding)
+	}
+}
+
+func TestLibraryFindingOldReadDoesNotVerifyReplacement(t *testing.T) {
+	now := time.Now()
+	job := &reacquire.Job{ID: "import", Status: reacquire.StatusReady, CompletedAt: now}
+	health := &storage.EntryHealth{Status: storage.HealthHealthy, LastFailedAt: now.Add(-time.Hour), LastCheckedAt: now.Add(-time.Minute)}
+	if finding := newLibraryFinding(health, job, storage.BrokenFile{}); finding.Category != "active" {
+		t.Fatal("old read reported as a verified import")
+	}
+	health.LastCheckedAt = now.Add(time.Second)
+	if finding := newLibraryFinding(health, job, storage.BrokenFile{}); finding.Category != "resolved" {
+		t.Fatal("new read did not resolve finding")
+	}
+}
