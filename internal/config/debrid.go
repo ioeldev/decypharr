@@ -3,7 +3,18 @@ package config
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
+)
+
+type AllDebridCleanup struct {
+	Mode         string   `json:"mode"`
+	LibraryRoots []string `json:"library_roots"`
+}
+
+const (
+	CleanupDryRun = "dry_run"
+	CleanupDelete = "delete"
 )
 
 type Debrid struct {
@@ -112,4 +123,22 @@ func (c *Config) applyDebridEnvVars() {
 			}
 		}
 	}
+}
+
+func (cleanup AllDebridCleanup) Validate() error {
+	if cleanup.Mode == "" {
+		return nil
+	}
+	if cleanup.Mode != CleanupDryRun && cleanup.Mode != CleanupDelete {
+		return errors.New("alldebrid_cleanup mode must be dry_run or delete")
+	}
+	if len(cleanup.LibraryRoots) == 0 {
+		return errors.New("alldebrid_cleanup requires library_roots")
+	}
+	for _, root := range cleanup.LibraryRoots {
+		if !filepath.IsAbs(root) || filepath.Clean(root) == string(filepath.Separator) {
+			return errors.New("alldebrid_cleanup requires absolute library directory paths")
+		}
+	}
+	return nil
 }

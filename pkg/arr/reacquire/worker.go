@@ -878,3 +878,18 @@ func terminalAge(now time.Time, job Job) time.Duration {
 	}
 	return now.Sub(at)
 }
+
+// HasPendingRecovery includes paused jobs and outstanding provider reservations.
+func (s *Service) HasPendingRecovery() bool {
+	s.jobsMu.RLock()
+	defer s.jobsMu.RUnlock()
+	if len(s.executing) > 0 || len(s.activeReacquisitions) > 0 {
+		return true
+	}
+	for _, job := range s.jobs {
+		if job.Uncached != nil && job.Uncached.Reserved {
+			return true
+		}
+	}
+	return false
+}

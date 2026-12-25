@@ -515,3 +515,28 @@ func TestIndexSummaryAndSearch(t *testing.T) {
 		t.Fatalf("search ignored the limit: %d results", len(got))
 	}
 }
+
+func TestPendingRecoveryProtectsAgainstCleanup(t *testing.T) {
+	service := &Service{}
+	if service.HasPendingRecovery() {
+		t.Fatal("empty service busy")
+	}
+	service.activeReacquisitions = map[jobKey]string{{entryID: "entry"}: "job"}
+	if !service.HasPendingRecovery() {
+		t.Fatal("pending recovery ignored")
+	}
+	clear(service.activeReacquisitions)
+	service.executing = map[string]Job{"job": {}}
+	if !service.HasPendingRecovery() {
+		t.Fatal("executing job ignored")
+	}
+	clear(service.executing)
+	service.jobs = map[string]Job{"job": {Status: StatusFailed, Uncached: &UncachedRecovery{Reserved: true}}}
+	if !service.HasPendingRecovery() {
+		t.Fatal("outstanding reservation ignored")
+	}
+	service.jobs["job"].Uncached.Reserved = false
+	if service.HasPendingRecovery() {
+		t.Fatal("released job still blocks cleanup")
+	}
+}

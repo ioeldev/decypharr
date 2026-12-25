@@ -321,7 +321,8 @@ type Config struct {
 	Retries      int    `json:"retries,omitempty"`
 	SkipAutoMove bool   `json:"skip_auto_move,omitempty"`
 
-	Repair RepairConfig `json:"repair,omitzero"`
+	Repair           RepairConfig     `json:"repair,omitzero"`
+	AllDebridCleanup AllDebridCleanup `json:"alldebrid_cleanup,omitzero"`
 
 	Strm Strm `json:"strm,omitzero"`
 
@@ -382,6 +383,10 @@ func (c *Config) loadConfig() error {
 }
 
 func (c *Config) Validate() error {
+	if err := c.AllDebridCleanup.Validate(); err != nil {
+		return err
+	}
+
 	if _, err := c.Repair.QueuePolicy(); err != nil {
 		return err
 	}

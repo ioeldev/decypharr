@@ -259,3 +259,24 @@ func (s *Storage) Delete(infohash string) error {
 func (s *Storage) Count() (int, error) {
 	return s.entries.Len(), nil
 }
+
+// ForEachStoredOrQueued includes every placement, including inactive copies and
+// split seasons. Destructive maintenance must stop on any unreadable record.
+func (s *Storage) ForEachStoredOrQueued(visit func(*Entry) error) error {
+	for _, store := range []*appendstore.Store{s.entries, s.queue} {
+		err := store.ForEach(func(key string, data []byte) error {
+			var entry EntryProto
+			if err := proto.Unmarshal(data, &entry); err != nil {
+				return fmt.Errorf("decode placement for %q: %w", key, err)
+			}
+			if entry.InfoHash == "" {
+				return fmt.Errorf("missing entry hash for %q", key)
+			}
+			return visit(ProtoToEntry(&entry))
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

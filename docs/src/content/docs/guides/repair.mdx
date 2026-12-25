@@ -151,6 +151,52 @@ Content-Type: application/json
 }
 ```
 
+## AllDebrid magnet cleanup
+
+This optional daily job reviews failed and expired magnets across all configured
+AllDebrid accounts. It runs at **01:00 server time** independently of Library
+Audit. Leaving out `alldebrid_cleanup` disables the job.
+
+Start with a dry run. Add this top-level setting in `config.json`, using every
+symlink library root as seen **inside Decypharr**, and restart Decypharr.
+
+```json
+{
+  "alldebrid_cleanup": {
+    "mode": "dry_run",
+    "library_roots": ["/mnt/hardlinks/movies", "/mnt/hardlinks/tv"]
+  }
+}
+```
+
+Dry runs read AllDebrid status and symlink text. They write only local
+observations and logs. Review the per-account **AllDebrid cleanup summary**.
+`Linked` counts matches on symlink target filenames, folders or hashes, including
+dangling links. `Managed` counts additional matches in Decypharr's library,
+download queue, provider placements or Arr bindings. A name match alone can
+protect unrelated content.
+
+`Observing` counts unprotected failures still in the seven-day grace period.
+The clock starts when Decypharr first observes a failure, because an old upload
+can expire today. Each account keeps its own history under
+`db/alldebrid-cleanup-*.json`. A changed hash, status code or upload/completion
+timestamp, a protected or absent magnet, or a gap over 36 hours resets the clock.
+Changing the account name or API key also starts a fresh history.
+
+`Eligible` counts failures that passed the grace period. Dry runs log each
+eligible magnet ID and status code. Only switch to `"mode": "delete"` after
+reviewing these results. This mode uses the same history and can delete eligible
+magnets at the next scheduled run. It rechecks each magnet individually and logs
+confirmed deletions. A failed request stops that account's batch. An interrupted
+request can have an unknown outcome.
+
+Cleanup defers while an audit, recovery (including paused jobs), reinsertion
+or active download worker is pending. A missing, unreadable or symlink-free
+library root stops the scan. Ready, active, unknown and ambiguous magnets are
+excluded. Cleanup never unlinks library files or changes Arr records. A library
+scan is a snapshot, so keep all roots configured and avoid manual magnet changes
+during a deletion pass.
+
 ## Daily library audits
 
 For a daily full read audit, start with these repair settings. Confirm a complete

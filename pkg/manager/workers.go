@@ -204,6 +204,10 @@ func (m *Manager) StartWorker(ctx context.Context) error {
 		}
 	}
 
+	if err := m.scheduleAllDebridCleanup(ctx); err != nil {
+		return err
+	}
+
 	// Start the scheduler
 	m.scheduler.Start()
 	m.cetScheduler.Start()

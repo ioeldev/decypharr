@@ -289,3 +289,10 @@ func (r *Service) reconcileOrphans() {
 		r.logger.Info().Int("count", cleared).Msg("Reverted entries stuck on 'repairing'")
 	}
 }
+
+// IsRunning includes both a library audit and a provider sweep.
+func (r *Service) IsRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.activeRunID != ""
+}

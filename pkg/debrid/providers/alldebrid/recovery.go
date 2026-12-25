@@ -24,6 +24,18 @@ type recoveryUpload struct {
 
 // Use an unfiltered snapshot, never the ready-only library or live-mode deltas.
 func (ad *AllDebrid) RecoveryInventory(ctx context.Context) ([]*types.Torrent, error) {
+	magnets, err := ad.magnetInventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	torrents := make([]*types.Torrent, 0, len(magnets))
+	for _, magnet := range magnets {
+		torrents = append(torrents, &types.Torrent{Id: strconv.Itoa(magnet.Id), InfoHash: magnet.Hash, Status: getAlldebridStatus(magnet.StatusCode)})
+	}
+	return torrents, nil
+}
+
+func (ad *AllDebrid) magnetInventory(ctx context.Context) (Magnets, error) {
 	var result TorrentInfoResponse
 	response, err := ad.doRequest(ctx, ad.client, "/magnet/status", nil, &result)
 	if err != nil {
@@ -36,16 +48,14 @@ func (ad *AllDebrid) RecoveryInventory(ctx context.Context) ([]*types.Torrent, e
 		return nil, fmt.Errorf("AllDebrid recovery inventory is missing")
 	}
 
-	torrents := make([]*types.Torrent, 0, len(result.Data.Magnets))
 	seen := make(map[int]bool)
 	for _, magnet := range result.Data.Magnets {
 		if magnet.Id <= 0 || magnet.Hash == "" || seen[magnet.Id] {
 			return nil, fmt.Errorf("AllDebrid recovery inventory has missing or duplicate identities")
 		}
 		seen[magnet.Id] = true
-		torrents = append(torrents, &types.Torrent{Id: strconv.Itoa(magnet.Id), InfoHash: magnet.Hash, Status: getAlldebridStatus(magnet.StatusCode)})
 	}
-	return torrents, nil
+	return result.Data.Magnets, nil
 }
 
 func (ad *AllDebrid) SubmitRecovery(ctx context.Context, torrent *types.Torrent) (*types.Torrent, error) {

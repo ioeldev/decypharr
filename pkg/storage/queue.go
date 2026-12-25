@@ -125,3 +125,8 @@ func (s *Storage) UpdateWhereQueued(filter func(*Entry) bool, update func(*Entry
 	}
 	return errors.Join(errs...)
 }
+
+// IsQueued includes completed downloads still waiting for import.
+func (s *Storage) IsQueued(infohash string) bool {
+	return s.queue.Exists(strings.ToLower(infohash))
+}
