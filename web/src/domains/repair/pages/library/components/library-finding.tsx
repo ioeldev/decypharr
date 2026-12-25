@@ -31,6 +31,7 @@ export default function LibraryFinding({
     onSettled: () => queryClient.invalidateQueries({ queryKey: repairKeys.all }),
   });
   const { health, job, file } = finding;
+  const isPackVerified = finding.category === 'resolved' && finding.verifiedByPack === true;
   const isActive =
     job !== null && !['ready', 'failed', 'cancelled'].includes(stringValue(job.status));
   const isPaused = Boolean(health?.library_paused || job?.paused);
@@ -39,7 +40,7 @@ export default function LibraryFinding({
     (job?.status === 'needs_attention' &&
       ['no_download', 'search_error'].includes(stringValue(job.retryReason)));
   const canRepair =
-    health?.status === 'broken' && !health.library_removed && !isActive && !health.library_paused;
+    health?.status === 'broken' && !isPackVerified && !health.library_removed && !isActive && !health.library_paused;
   const link = new URLSearchParams({
     arr: stringValue(file.arr_name),
     media: String(numberValue(file.media_id)),
@@ -91,7 +92,7 @@ export default function LibraryFinding({
   if (finding.category === 'inconclusive') status = 'unknown';
   if (isArchived) status = 'archived';
   if (failedImportCheck) status = 'needs_attention';
-  if (isResolved) status = 'readable';
+  if (isResolved) status = isPackVerified ? 'pack_verified' : 'readable';
   if (isPaused) status = 'suspended';
 
   function requestRepair(): void {
@@ -112,7 +113,9 @@ export default function LibraryFinding({
   const readResult = health?.status === 'healthy' ? 'Read check passed' : reason;
   const readSummary = isPackSample ? `Pack sample · ${readResult}` : readResult;
   const skippedLabel = skippedEpisodes === 1 ? '1 episode skipped' : `${skippedEpisodes} episodes skipped`;
-  const diagnosis = skippedEpisodes > 0 ? `${skippedLabel} · ${readSummary}` : readSummary;
+  const previousRead = skippedEpisodes > 0 ? `${skippedLabel} · ${readSummary}` : readSummary;
+  const diagnosis = isPackVerified ? 'Another episode in this pack passed the read check' : previousRead;
+  const readState = isResolved ? 'verified' : 'pending';
   const jobLink = `/repair/reacquire?job=${encodeURIComponent(jobId)}`;
   const changedAt = findingChangedAt(finding);
 
@@ -179,7 +182,7 @@ export default function LibraryFinding({
       feedback={<ActionMessage state={action} />}
     >
       {job && !isArchived ? (
-        <RecoverySteps status={jobStatus} readState={isResolved ? 'verified' : 'pending'} />
+        <RecoverySteps status={jobStatus} readState={isPackVerified ? 'pack' : readState} />
       ) : null}
       {isImported ? null : <p className="break-words">{diagnosis}</p>}
       {skippedEpisodes > 0 ? (
@@ -187,6 +190,9 @@ export default function LibraryFinding({
       ) : null}
       {isPackSample ? (
         <p>One episode was sampled after import. Other episodes keep their own read results.</p>
+      ) : null}
+      {isPackVerified ? (
+        <p>This episode has not been tested individually since import. Use Recheck to test it now.</p>
       ) : null}
       {job?.lastError ? (
         <p className="break-words text-destructive">{stringValue(job.lastError)}</p>

@@ -162,6 +162,72 @@ func TestLibraryFindingFailedPackSampleNeedsReview(t *testing.T) {
 	}
 }
 
+func TestLibraryFindingsResolveOnlyOlderReadsInVerifiedPack(t *testing.T) {
+	now := time.Now()
+	before, after := now.Add(-time.Hour), now.Add(time.Minute)
+	job := reacquire.Job{
+		ID: "pack", Cause: reacquire.CauseRepair, Status: reacquire.StatusReady, CompletedAt: now,
+		ArrType: arr.Sonarr, ArrName: "shows", Strategy: reacquire.StrategySeasonPackFirst,
+		LibraryAudit: true, WholeSeasonReplacement: true,
+	}
+	var incidents []*storage.EntryHealth
+	for episode := 1; episode <= 6; episode++ {
+		file := &storage.BrokenFile{ArrName: "shows", ArrFingerprint: "a", ArrKind: storage.ArrKindSonarr, MediaID: 9, SeasonNumber: 3, EpisodeID: episode}
+		incidents = append(incidents, &storage.EntryHealth{
+			DisplayName: fmt.Sprintf("Episode %d", episode), Status: storage.HealthBroken,
+			LastCheckedAt: before, LastFailedAt: before, LibraryFile: file,
+		})
+		job.Bindings = append(job.Bindings, reacquire.Binding{ArrName: "shows", ArrInstanceFingerprint: "a", SeriesID: 9, SeasonNumber: 3, EpisodeIDs: []int{episode}})
+	}
+	incidents[1].Status = storage.HealthUnknown
+	incidents[2].LastCheckedAt = after
+	incidents[3].LibraryPaused = true
+	incidents[4].LibraryRemoved = true
+	sample := incidents[5]
+	sample.Status, sample.LastCheckedAt, sample.PackSampleJobID = storage.HealthHealthy, after, job.ID
+	findings := buildLibraryFindings(incidents, []reacquire.Job{job})
+	page := paginateLibraryFindings(findings, libraryPageOptions{Page: 1, Limit: 1, Status: "active"})
+	if page.Counts["active"] != 2 || page.Counts["attention"] != 1 || page.Counts["resolved"] != 3 {
+		t.Fatalf("incorrect counts before pagination: %v", page.Counts)
+	}
+	for index, finding := range findings {
+		if finding.VerifiedByPack != (index < 2) {
+			t.Fatalf("unexpected coverage for episode %d: %+v", index+1, finding)
+		}
+	}
+	if findings[0].Health.Status != storage.HealthBroken || !findings[0].Health.LastCheckedAt.Equal(before) || findings[2].Category != "attention" {
+		t.Fatal("pack coverage overwrote an individual read")
+	}
+	for _, change := range []string{"failed", "inconclusive", "old", "different job", "different season", "individual", "unfinished"} {
+		t.Run(change, func(t *testing.T) {
+			changed := *sample
+			file := *sample.LibraryFile
+			changed.LibraryFile = &file
+			recovery := job
+			switch change {
+			case "failed":
+				changed.Status = storage.HealthBroken
+			case "inconclusive":
+				changed.Status = storage.HealthUnknown
+			case "old":
+				changed.LastCheckedAt = before
+			case "different job":
+				changed.PackSampleJobID = "previous"
+			case "different season":
+				file.SeasonNumber++
+			case "individual":
+				changed.PackSampleJobID = ""
+			case "unfinished":
+				recovery.Status = reacquire.StatusWaitingForImport
+			}
+			result := buildLibraryFindings([]*storage.EntryHealth{incidents[0], &changed}, []reacquire.Job{recovery})
+			if result[0].Category != "active" || result[0].VerifiedByPack {
+				t.Fatal("unverified episode marked as covered")
+			}
+		})
+	}
+}
+
 func TestLibraryFindingOldReadDoesNotVerifyReplacement(t *testing.T) {
 	now := time.Now()
 	job := &reacquire.Job{ID: "import", Status: reacquire.StatusReady, CompletedAt: now}

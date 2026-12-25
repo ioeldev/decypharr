@@ -2,12 +2,14 @@ package reacquire
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,6 +266,146 @@ func TestUncachedCleanupTriesNextHashWithoutRetryBudget(t *testing.T) {
 	if err != nil || !ok || next.Uncached.SelectedHash != strings.Repeat("b", 40) || next.RetryCount != job.RetryCount {
 		t.Fatalf("next=%+v err=%v", next.Uncached, err)
 	}
+}
+
+func TestUncachedCleanupSonarrSeasonPack(t *testing.T) {
+	for _, scenario := range []string{
+		"missing episode", "other series", "other season", "other instance", "wrong hash", "episode release",
+		"multiple seasons", "unknown episode", "episode with file", "wrong Sonarr season", "importing", "resumed", "changed queue",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			configureRepairQueueTest(t)
+			var deletes atomic.Int32
+			server := seasonPackQueueServer(t, scenario, &deletes)
+			defer server.Close()
+			instance := arr.Arr{Name: "shows", Type: arr.Sonarr, Host: server.URL, Token: "test"}
+			registry := arr.New()
+			registry.AddOrUpdate(instance)
+			if scenario == "other instance" {
+				registry.AddOrUpdate(arr.Arr{Name: "other", Type: arr.Sonarr, Host: server.URL, Token: "test"})
+			}
+			service, err := NewService(ServiceOptions{Directory: t.TempDir(), Arrs: registry})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = service.Close() }()
+			backend := &fallbackBackend{}
+			if scenario == "resumed" {
+				backend.observation.DownloadedBytes = 100
+			}
+			service.uncachedBackend = backend
+			job := stalledSeasonPack(instance, scenario)
+			service.jobs[job.ID] = job
+			err = service.reconcileUncached(t.Context(), job)
+			current, _ := service.Job(job.ID)
+			switch scenario {
+			case "missing episode":
+				if err != nil || deletes.Load() != 10 || backend.cleanups != 1 || current.Uncached.Reserved || current.Uncached.Phase != UncachedWaiting {
+					t.Fatalf("pack cleanup failed: %v, %d deletions, %+v", err, deletes.Load(), current.Uncached)
+				}
+			case "resumed":
+				if err != nil || backend.cleanups != 0 || !current.Uncached.Reserved || current.Uncached.Phase != UncachedDownloading {
+					t.Fatalf("download should resume: %v", err)
+				}
+			case "changed queue":
+				if err == nil || deletes.Load() != 0 || backend.cleanups != 1 || !current.Uncached.Reserved {
+					t.Fatalf("queue changed after provider cleanup: %v", err)
+				}
+			default:
+				if err == nil || deletes.Load() != 0 || backend.cleanups != 0 || !current.Uncached.Reserved {
+					t.Fatalf("unsafe cleanup: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func stalledSeasonPack(instance arr.Arr, scenario string) Job {
+	hash := strings.Repeat("a", 40)
+	candidate := fallbackCandidate(hash, nil)
+	candidate.Release.FullSeason = scenario != "episode release"
+	candidate.Release.MappedSeriesID = new(7)
+	candidate.Release.MappedSeasonNumber = new(3)
+	if scenario == "multiple seasons" {
+		candidate.Release.SeasonNumbers = []int{3, 4}
+	}
+	if scenario == "wrong hash" {
+		candidate.Release.InfoHash = strings.Repeat("b", 40)
+	}
+
+	job := Job{
+		ID: "season", EntryID: "entry", FileID: "file", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ArrType: arr.Sonarr, ArrName: instance.Name, Strategy: StrategySeasonPackFirst,
+		Status: StatusWaitingForDownload, Cause: CauseRepair, LibraryAudit: true, WholeSeasonReplacement: true,
+		Uncached: &UncachedRecovery{Phase: UncachedCleanup, Reserved: true, SelectedHash: hash, Candidates: []UncachedCandidate{candidate},
+			DispatchedAt: time.Now(), Provider: "provider", ProviderID: "owned"},
+	}
+	for episode := 1; episode <= 10; episode++ {
+		if episode == 9 {
+			continue
+		}
+		job.Bindings = append(job.Bindings, Binding{
+			ArrType: arr.Sonarr, ArrName: instance.Name, ArrInstanceFingerprint: instance.Fingerprint(),
+			EntryID: job.EntryID, EntryFileID: fmt.Sprint(episode), ArrFileID: episode, LibraryPath: fmt.Sprintf("/tv/%d.mkv", episode),
+			SeriesID: 7, SeasonNumber: 3, EpisodeIDs: []int{episode}, Confidence: ConfidenceLibraryFile,
+		})
+	}
+	return job
+}
+
+func seasonPackQueueServer(t *testing.T, scenario string, deletes *atomic.Int32) *httptest.Server {
+	t.Helper()
+	hash := strings.Repeat("a", 40)
+	var reads atomic.Int32
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/episodefile":
+			fmt.Fprint(w, `[]`)
+		case "/api/v3/episode":
+			season := 3
+			if scenario == "wrong Sonarr season" {
+				season++
+			}
+			if scenario == "unknown episode" {
+				fmt.Fprint(w, `[]`)
+				return
+			}
+			fmt.Fprintf(w, `[{"id":9,"seriesId":7,"seasonNumber":%d,"hasFile":%t}]`, season, scenario == "episode with file")
+		case "/api/v3/queue":
+			if deletes.Load() == 10 {
+				fmt.Fprint(w, `{"records":[],"totalRecords":0}`)
+				return
+			}
+			records := make([]arr.QueueSchema, 10)
+			for i := range records {
+				records[i] = arr.QueueSchema{Id: i + 1, EpisodeId: i + 1, SeriesId: 7, SeasonNumber: 3, DownloadId: strings.ToUpper(hash)}
+			}
+			switch scenario {
+			case "other series":
+				records[8].SeriesId++
+			case "other season":
+				records[8].SeasonNumber++
+			case "importing":
+				records[8].TrackedDownloadState = "importing"
+			case "changed queue":
+				if reads.Add(1) > 1 {
+					records[8].EpisodeId++
+				}
+			}
+			if err := json.NewEncoder(w).Encode(arr.QueueResponseScheme{Records: records, TotalRecords: len(records)}); err != nil {
+				t.Error(err)
+			}
+		default:
+			if r.Method != http.MethodDelete || !strings.HasPrefix(r.URL.Path, "/api/v3/queue/") || r.URL.Query().Get("removeFromClient") != "false" {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				http.NotFound(w, r)
+				return
+			}
+			deletes.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+
 }
 
 func TestFallbackRequiresSuccessfulSearchAndAllRejections(t *testing.T) {

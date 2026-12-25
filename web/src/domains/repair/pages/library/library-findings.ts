@@ -22,6 +22,7 @@ export const libraryFindingsPageSchema = z.object({
     category: z.enum(['broken', 'inconclusive', 'pending', 'resolved', 'attention', 'active', 'archived']),
     season: z.number().nullable(),
     skippedEpisodes: count.optional(),
+    verifiedByPack: z.boolean().optional(),
   })).max(100),
   total: z.number().int().nonnegative(), page: z.number().int().positive(),
   limit: z.number().int().positive().max(100), maxRetries: z.number().int().nonnegative(),

@@ -84,18 +84,21 @@ try {
             ['Dune Part Two (2024)', '', 'active', 'ready', 'library_target_missing'],
             ['The Bear', 'S03E02', 'resolved', 'ready', ''],
             ['Past Lives (2023)', '', 'pending', 'queued', 'library_short_read'],
+            ['The Bear', 'S03E03', 'resolved', 'ready', 'library_target_missing'],
           ];
           const findings = samples.map(([title, episode, category, status, failure], index) => {
             const season = episode ? Number(episode.slice(1,3)) : null;
+            const recoveryIndex = title === 'The Bear' ? 5 : index;
             const sourcePath = episode ? `/tv/${title}/Season ${season}/${title}.${episode}.mkv` : `/movies/${title}/${title}.mkv`;
             return {
               label: title + (episode ? ' · ' + episode : ''), category, season, skippedEpisodes: index === 1 ? 3 : undefined,
-              file: { arr_name: episode ? 'Sonarr' : 'Radarr', arr_kind: episode ? 'sonarr' : 'radarr', media_id: index < 2 ? 9 : index, source_path: sourcePath },
+              verifiedByPack: index === 7,
+              file: { arr_name: episode ? 'Sonarr' : 'Radarr', arr_kind: episode ? 'sonarr' : 'radarr', media_id: index < 2 ? 9 : recoveryIndex, source_path: sourcePath },
               health: { entry_name: 'library:' + index, status: failure ? 'broken' : 'healthy', failure_reason: failure, pack_sample_job_id: index === 5 ? 'job-5' : undefined },
-              job: status ? { id: index === 0 ? 'job' : 'job-' + index, status } : null,
+              job: status ? { id: index === 0 ? 'job' : 'job-' + recoveryIndex, status } : null,
             };
           });
-          return route.fulfill({ json: { ...fixture, findings, total: findings.length, counts: { broken: 1, inconclusive: 0, archived: 24, attention: 1, active: 3, resolved: 1, pending: 1 } } });
+          return route.fulfill({ json: { ...fixture, findings, total: findings.length, counts: { broken: 1, inconclusive: 0, archived: 24, attention: 1, active: 3, resolved: 2, pending: 1 } } });
         }
         const findings = Array.from({ length: search ? 1 : 50 }, (_, index) => ({
           ...fixture.findings[0], label: search || `Example file ${pageNumber}-${index}`,
@@ -207,6 +210,13 @@ try {
         await page.getByText('Awaiting read check', { exact: true }).waitFor();
         await page.locator('article').getByText('Readable', { exact: true }).waitFor();
         await page.getByText('Pack sample · Read check passed', { exact: true }).waitFor();
+        await page.getByText('Pack verified', { exact: true }).waitFor();
+        const packDetails = page.getByRole('button', { name: 'Details for The Bear · S03E03' });
+        await packDetails.click();
+        await page.getByText(/This episode has not been tested individually/).waitFor();
+        await page.getByRole('button', { name: 'Recheck', exact: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Repair…', exact: true }).count(), 0);
+        await packDetails.click();
         await page.getByText('New failures', { exact: true }).waitFor();
         await page.getByRole('link', {name: /Next library audit/}).waitFor();
         await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });

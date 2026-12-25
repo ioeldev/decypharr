@@ -88,10 +88,13 @@ func TestUncachedObservationRequiresExactIdentityAndBytes(t *testing.T) {
 }
 
 func TestUncachedCleanupOwnershipAndConfirmation(t *testing.T) {
-	for _, scenario := range []string{"shared", "completed", "delete_failed", "unconfirmed", "success", "restart_after_delete"} {
+	for _, scenario := range []string{"shared", "completed", "resumed", "delete_failed", "unconfirmed", "success", "restart_after_delete"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager, provider, job := recoveryManagerFixture(t)
+			job.Uncached.LastBytes = *provider.torrent.DownloadedBytes
 			switch scenario {
+			case "resumed":
+				provider.torrent.DownloadedBytes = new(int64(456))
 			case "shared":
 				entry := &storage.Entry{InfoHash: job.Uncached.SelectedHash, Category: "other", Protocol: config.ProtocolTorrent, Status: types.TorrentStatusDownloading, ActiveProvider: "provider", Providers: map[string]*storage.ProviderEntry{"provider": {ID: "owned"}}}
 				if err := manager.queue.Add(entry); err != nil {
@@ -113,8 +116,8 @@ func TestUncachedCleanupOwnershipAndConfirmation(t *testing.T) {
 			if (err == nil) != wantSuccess {
 				t.Fatalf("cleanup error=%v", err)
 			}
-			if (scenario == "shared" || scenario == "completed" || scenario == "restart_after_delete") && provider.deletions != 0 {
-				t.Fatal("deleted unowned or completed placement")
+			if (scenario == "shared" || scenario == "completed" || scenario == "resumed" || scenario == "restart_after_delete") && provider.deletions != 0 {
+				t.Fatal("deleted unowned, progressing or completed placement")
 			}
 		})
 	}

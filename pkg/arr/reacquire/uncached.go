@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/sirrobot01/decypharr/internal/config"
@@ -59,6 +58,18 @@ type UncachedObservation struct {
 	DownloadedBytes int64
 	Complete        bool
 	Failed          bool
+}
+
+// A cleanup retry may follow a long outage. A changed counter (even a
+// reset) invalidates the previous stall decision.
+func (observation UncachedObservation) ProgressChanged(previous *UncachedRecovery) bool {
+	if observation.Missing || observation.Failed {
+		return false
+	}
+	if observation.ProgressPercent != nil {
+		return previous.ProgressMetric != "percentage" || *observation.ProgressPercent != previous.LastPercentage
+	}
+	return previous.ProgressMetric != "" || observation.DownloadedBytes != previous.LastBytes
 }
 
 // The backend must observe and remove only the recorded, exclusively owned placement.
@@ -306,7 +317,7 @@ func (s *Service) reconcileUncached(ctx context.Context, job Job) error {
 	if observation.Complete {
 		return s.completeUncached(job)
 	}
-	if job.Uncached.Phase == UncachedCleanup {
+	if job.Uncached.Phase == UncachedCleanup && !observation.ProgressChanged(job.Uncached) {
 		return s.cleanupUncached(ctx, job)
 	}
 	policy, err := config.Get().Repair.QueuePolicy()
@@ -314,23 +325,20 @@ func (s *Service) reconcileUncached(ctx context.Context, job Job) error {
 		return err
 	}
 	// A reset counter needs a fresh baseline; it cannot prove a stall.
-	progressMetric := ""
-	percentage := float64(0)
-	progressChanged := observation.DownloadedBytes != job.Uncached.LastBytes
-	if observation.ProgressPercent != nil {
-		progressMetric = "percentage"
-		percentage = *observation.ProgressPercent
-		progressChanged = percentage != job.Uncached.LastPercentage
-	}
-	progressed := job.Uncached.LastObservedAt.IsZero() || progressMetric != job.Uncached.ProgressMetric || progressChanged
+	progressed := job.Uncached.LastObservedAt.IsZero() || observation.ProgressChanged(job.Uncached)
 	updated, err := s.updateObservedJob(job, job.Status, func(current *Job) {
 		current.Uncached.LastObservedAt = s.now()
 		current.ObservationError = ""
 		if progressed {
+			current.Uncached.Phase = UncachedDownloading
 			current.Uncached.LastProgressAt = s.now()
 			current.Uncached.LastBytes = observation.DownloadedBytes
-			current.Uncached.ProgressMetric = progressMetric
-			current.Uncached.LastPercentage = percentage
+			current.Uncached.ProgressMetric = ""
+			current.Uncached.LastPercentage = 0
+			if observation.ProgressPercent != nil {
+				current.Uncached.ProgressMetric = "percentage"
+				current.Uncached.LastPercentage = *observation.ProgressPercent
+			}
 		}
 	})
 	if err != nil {
@@ -409,13 +417,17 @@ func (s *Service) cleanupUncached(ctx context.Context, job Job) error {
 	if observation.Complete {
 		return s.completeUncached(job)
 	}
-	if err := s.validateUncachedQueueCleanup(ctx, job); err != nil {
+	if observation.ProgressChanged(job.Uncached) {
+		return errors.New("recovery progress changed during cleanup")
+	}
+	approved, err := s.validateUncachedQueueCleanup(ctx, job)
+	if err != nil {
 		return err
 	}
 	if err := s.uncachedBackend.CleanupUncached(ctx, job); err != nil {
 		return err
 	}
-	if err := s.arrs.RemoveRecoveryQueue(ctx, job.ArrName, job.Uncached.SelectedHash); err != nil {
+	if err := s.arrs.RemoveRecoveryQueue(ctx, job.ArrName, job.Uncached.SelectedHash, approved); err != nil {
 		return err
 	}
 	_, err = s.updateObservedJob(job, StatusWaitingForDownload, func(current *Job) {
@@ -433,25 +445,83 @@ func (s *Service) cleanupUncached(ctx context.Context, job Job) error {
 	return err
 }
 
-func (s *Service) validateUncachedQueueCleanup(ctx context.Context, job Job) error {
+func (s *Service) validateUncachedQueueCleanup(ctx context.Context, job Job) (map[int]arr.RecoveryQueueTarget, error) {
+	approved := make(map[int]arr.RecoveryQueueTarget)
 	for _, instance := range s.arrs.All() {
 		records, err := s.arrs.Queue(ctx, instance.Name)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		var extraEpisodes []int
 		for _, record := range records {
 			if arr.NormalizeInfoHash(record.DownloadId) != job.Uncached.SelectedHash {
 				continue
 			}
-			if instance.Name != job.ArrName || !matchesMedia(job, record.MovieId, record.SeriesId, record.EpisodeId, record.SeasonNumber) {
-				return errors.New("recovery download is shared with another Arr target")
+			if instance.Name != job.ArrName {
+				return nil, errors.New("recovery download is shared with another Arr instance")
 			}
-			if record.EpisodeHasFile || strings.Contains(strings.ToLower(record.TrackedDownloadState), "import") || strings.EqualFold(record.Status, "completed") {
-				return errors.New("recovery entered completion/import during cleanup")
+			if record.EnteredImport() {
+				return nil, errors.New("recovery entered completion/import during cleanup")
 			}
+			approved[record.Id] = record.RecoveryTarget()
+			if matchesMedia(job, record.MovieId, record.SeriesId, record.EpisodeId, record.SeasonNumber) {
+				continue
+			}
+			if !belongsToSelectedSeasonPack(job, record) {
+				return nil, errors.New("recovery download is shared with another Arr target")
+			}
+			extraEpisodes = append(extraEpisodes, record.EpisodeId)
+		}
+		if len(extraEpisodes) == 0 {
+			continue
+		}
+		season := job.Bindings[0]
+		if err := s.arrs.VerifyMissingSeasonEpisodes(ctx, instance, season.SeriesID, season.SeasonNumber, extraEpisodes); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return approved, nil
+}
+
+// Only an actual whole-season grab may own Sonarr queue rows for episodes
+// that had no file when the audit built the job's bindings.
+func belongsToSelectedSeasonPack(job Job, record arr.QueueSchema) bool {
+	if job.Cause != CauseRepair || !job.LibraryAudit || !job.WholeSeasonReplacement ||
+		job.ArrType != arr.Sonarr || job.Strategy != StrategySeasonPackFirst || len(job.Bindings) == 0 {
+		return false
+	}
+	seriesID, season := record.SeriesId, record.SeasonNumber
+	if record.MovieId != 0 || record.EpisodeId <= 0 || season <= 0 || !singleSonarrSeason(job.Bindings, seriesID, season) {
+		return false
+	}
+	hash := job.Uncached.SelectedHash
+	for _, candidate := range job.Uncached.Candidates {
+		if candidate.Hash != hash {
+			continue
+		}
+		release := candidate.Release
+		if !release.FullSeason || (release.InfoHash != "" && arr.NormalizeInfoHash(release.InfoHash) != hash) {
+			return false
+		}
+		if release.MappedSeriesID != nil && *release.MappedSeriesID != seriesID {
+			return false
+		}
+		return releaseMatchesOnlySeason(release, season)
+	}
+	return false
+}
+
+func releaseMatchesOnlySeason(release arr.Release, season int) bool {
+	if release.MappedSeasonNumber == nil && release.SeasonNumber == nil {
+		return false
+	}
+	if release.MappedSeasonNumber != nil && *release.MappedSeasonNumber != season {
+		return false
+	}
+	if release.SeasonNumber != nil && *release.SeasonNumber != season {
+		return false
+	}
+	return len(release.SeasonNumbers) == 0 || len(release.SeasonNumbers) == 1 && release.SeasonNumbers[0] == season
 }
 
 func validateUncached(fallback *UncachedRecovery) error {

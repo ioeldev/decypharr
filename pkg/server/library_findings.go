@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirrobot01/decypharr/pkg/arr"
 	"github.com/sirrobot01/decypharr/pkg/arr/reacquire"
 	"github.com/sirrobot01/decypharr/pkg/storage"
 	"golang.org/x/text/collate"
@@ -30,6 +31,7 @@ type libraryFinding struct {
 	Category        string               `json:"category"`
 	Season          *int                 `json:"season"`
 	SkippedEpisodes int                  `json:"skippedEpisodes,omitempty"`
+	VerifiedByPack  bool                 `json:"verifiedByPack,omitempty"`
 }
 
 type libraryPageOptions struct {
@@ -176,7 +178,56 @@ func buildLibraryFindings(incidents []*storage.EntryHealth, jobs []reacquire.Job
 			findings = append(findings, newLibraryFinding(nil, &job, file))
 		}
 	}
+	applyVerifiedPackSamples(findings)
 	return visibleLibraryFindings(findings)
+}
+
+type libraryPack struct {
+	jobID, arrName, fingerprint string
+	seriesID, season            int
+}
+
+// Use the latest job per episode, before search or pagination can hide the
+// sample. Keep the episode's own read result intact for the next audit.
+func applyVerifiedPackSamples(findings []libraryFinding) {
+	verified := make(map[libraryPack]int)
+	for _, finding := range findings {
+		job, health := finding.Job, finding.Health
+		if job == nil || health == nil || job.ID == "" || health.PackSampleJobID != job.ID {
+			continue
+		}
+		if job.Status != reacquire.StatusReady || job.ArrType != arr.Sonarr || job.Strategy != reacquire.StrategySeasonPackFirst ||
+			!job.LibraryAudit || !job.WholeSeasonReplacement || job.CompletedAt.IsZero() {
+			continue
+		}
+		if health.Status != storage.HealthHealthy || health.LastCheckedAt.Before(job.CompletedAt) || health.LibraryRemoved || health.LibraryPaused {
+			continue
+		}
+		file := finding.File
+		if file.ArrKind == storage.ArrKindSonarr && file.MediaID > 0 && file.EpisodeID > 0 && file.SeasonNumber > 0 {
+			verified[finding.pack()] = file.EpisodeID
+		}
+	}
+	for index := range findings {
+		finding := &findings[index]
+		job, health := finding.Job, finding.Health
+		if finding.Category != "active" || job == nil || health == nil || health.LibraryRemoved || health.LibraryPaused {
+			continue
+		}
+		if job.Status != reacquire.StatusReady || !health.LastCheckedAt.Before(job.CompletedAt) || finding.File.ArrKind != storage.ArrKindSonarr {
+			continue
+		}
+		sampleID, ok := verified[finding.pack()]
+		if ok && finding.File.EpisodeID > 0 && finding.File.EpisodeID != sampleID {
+			finding.Category = "resolved"
+			finding.VerifiedByPack = true
+		}
+	}
+}
+
+func (finding *libraryFinding) pack() libraryPack {
+	file := finding.File
+	return libraryPack{finding.Job.ID, file.ArrName, file.ArrFingerprint, file.MediaID, file.SeasonNumber}
 }
 
 // Apply retention after joining jobs. Otherwise an old import can reappear as

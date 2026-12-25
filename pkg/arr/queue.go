@@ -224,9 +224,21 @@ func (s *Service) removeQueueItems(ctx context.Context, name string, ids []int, 
 	return nil
 }
 
-// RemoveRecoveryQueue removes only matching records without deleting files,
+type RecoveryQueueTarget struct {
+	MovieID, SeriesID, Season, EpisodeID int
+}
+
+func (record QueueSchema) RecoveryTarget() RecoveryQueueTarget {
+	return RecoveryQueueTarget{record.MovieId, record.SeriesId, record.SeasonNumber, record.EpisodeId}
+}
+
+func (record QueueSchema) EnteredImport() bool {
+	return record.EpisodeHasFile || strings.Contains(strings.ToLower(record.TrackedDownloadState), "import") || strings.EqualFold(record.Status, "completed")
+}
+
+// RemoveRecoveryQueue removes only previously validated records without deleting files,
 // blocklisting, or starting an independent replacement search.
-func (s *Service) RemoveRecoveryQueue(ctx context.Context, name, hash string) error {
+func (s *Service) RemoveRecoveryQueue(ctx context.Context, name, hash string, approved map[int]RecoveryQueueTarget) error {
 	instance, err := s.instance(name)
 	if err != nil {
 		return err
@@ -235,13 +247,18 @@ func (s *Service) RemoveRecoveryQueue(ctx context.Context, name, hash string) er
 	if err != nil {
 		return err
 	}
+	records = slices.DeleteFunc(records, func(record QueueSchema) bool {
+		return !strings.EqualFold(record.DownloadId, hash)
+	})
 	for _, record := range records {
-		if !strings.EqualFold(record.DownloadId, hash) {
-			continue
+		if target, ok := approved[record.Id]; !ok || target != record.RecoveryTarget() {
+			return fmt.Errorf("recovery queue target changed during cleanup")
 		}
-		if record.EpisodeHasFile || strings.Contains(strings.ToLower(record.TrackedDownloadState), "import") || strings.EqualFold(record.Status, "completed") {
+		if record.EnteredImport() {
 			return fmt.Errorf("recovery queue reached completion/import during cleanup")
 		}
+	}
+	for _, record := range records {
 		endpoint := fmt.Sprintf("api/v3/queue/%d?removeFromClient=false&blocklist=false&skipRedownload=true&changeCategory=false", record.Id)
 		response, err := s.mutate(ctx, instance, http.MethodDelete, endpoint, nil, nil)
 		if err != nil {

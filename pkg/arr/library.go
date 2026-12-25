@@ -37,8 +37,11 @@ type sonarrEpisodeFile struct {
 }
 
 type sonarrEpisode struct {
-	ID            int `json:"id"`
-	EpisodeFileID int `json:"episodeFileId"`
+	ID            int   `json:"id"`
+	EpisodeFileID int   `json:"episodeFileId"`
+	SeriesID      int   `json:"seriesId"`
+	SeasonNumber  int   `json:"seasonNumber"`
+	HasFile       *bool `json:"hasFile"`
 }
 
 type radarrMovie struct {
@@ -146,18 +149,14 @@ func (s *Service) sonarrSeriesFiles(ctx context.Context, instance Arr, seriesID 
 
 func (s *Service) sonarrEpisodeIDs(ctx context.Context, instance Arr, seriesID int) (map[int][]int, error) {
 	byFile := make(map[int][]int)
-	endpoint := fmt.Sprintf("api/v3/episode?seriesId=%d", seriesID)
-	resp, err := s.getDecoded(ctx, instance, endpoint, arrayResponseDecoder(func(episode sonarrEpisode) error {
+	err := s.visitSonarrEpisodes(ctx, instance, seriesID, func(episode sonarrEpisode) error {
 		if episode.ID > 0 && episode.EpisodeFileID > 0 {
 			byFile[episode.EpisodeFileID] = append(byFile[episode.EpisodeFileID], episode.ID)
 		}
 		return nil
-	}))
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list episodes for series %d: %w", seriesID, err)
-	}
-	if err := expectStatus(resp, http.StatusOK); err != nil {
-		return nil, fmt.Errorf("list episodes for series %d: %w", seriesID, err)
+		return nil, err
 	}
 
 	for fileID, ids := range byFile {
@@ -165,6 +164,44 @@ func (s *Service) sonarrEpisodeIDs(ctx context.Context, instance Arr, seriesID i
 		byFile[fileID] = slices.Compact(ids)
 	}
 	return byFile, nil
+}
+
+// A season pack can include episodes which never had a library file to bind.
+// Check those IDs against Sonarr before allowing cleanup of the shared hash.
+func (s *Service) VerifyMissingSeasonEpisodes(ctx context.Context, instance Arr, seriesID, season int, ids []int) error {
+	pending := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		pending[id] = true
+	}
+	err := s.visitSonarrEpisodes(ctx, instance, seriesID, func(episode sonarrEpisode) error {
+		if !pending[episode.ID] {
+			return nil
+		}
+		if episode.SeriesID != seriesID || episode.SeasonNumber != season || episode.HasFile == nil || *episode.HasFile || episode.EpisodeFileID != 0 {
+			return fmt.Errorf("Sonarr episode %d is not missing from the recovery season", episode.ID)
+		}
+		delete(pending, episode.ID)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("Sonarr did not confirm all additional recovery episodes")
+	}
+	return nil
+}
+
+func (s *Service) visitSonarrEpisodes(ctx context.Context, instance Arr, seriesID int, visit func(sonarrEpisode) error) error {
+	endpoint := fmt.Sprintf("api/v3/episode?seriesId=%d", seriesID)
+	resp, err := s.getDecoded(ctx, instance, endpoint, arrayResponseDecoder(visit))
+	if err == nil {
+		err = expectStatus(resp, http.StatusOK)
+	}
+	if err != nil {
+		return fmt.Errorf("list episodes for series %d: %w", seriesID, err)
+	}
+	return nil
 }
 
 func (s *Service) radarrLibraryFiles(ctx context.Context, instance Arr) ([]LibraryFile, error) {

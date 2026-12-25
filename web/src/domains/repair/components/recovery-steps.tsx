@@ -14,10 +14,10 @@ const stageIndex = new Map([
   ['ready', 4],
 ]);
 
-type RecoveryStepsProps = { status: string; readState?: 'pending' | 'verified' };
+type RecoveryStepsProps = { status: string; readState?: 'pending' | 'verified' | 'pack' };
 
 export default function RecoverySteps({ status, readState }: RecoveryStepsProps) {
-  const current = readState === 'verified' ? steps.length : stageIndex.get(status);
+  const current = readState === 'verified' || readState === 'pack' ? steps.length : stageIndex.get(status);
   if (current === undefined) return null;
 
   const visible = readState ? steps : steps.slice(0, -1);
@@ -41,7 +41,7 @@ export default function RecoverySteps({ status, readState }: RecoveryStepsProps)
             )}
           >
             {isCurrent ? <CircleDot className="size-4" /> : <Icon className="size-4" />}
-            {step}
+            {readState === 'pack' && step === 'Read check' ? 'Pack sample' : step}
           </li>
         );
       })}

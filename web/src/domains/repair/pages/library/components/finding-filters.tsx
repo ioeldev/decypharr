@@ -21,7 +21,7 @@ const filterDescriptions: Record<FindingFilter, string> = {
   attention: 'Review the recovery error or the read check after import.',
   pending: 'These recovery jobs are queued or waiting for their next attempt.',
   active: 'Replacement searches, downloads, imports and read checks in progress.',
-  resolved: 'These files became readable again. Full audits retire resolved findings after 30 days.',
+  resolved: 'Readable files passed a direct check. Pack verified means another episode in the imported season passed.',
   archived: 'Sonarr or Radarr no longer lists these files. Their last known results are kept for reference.',
 };
 

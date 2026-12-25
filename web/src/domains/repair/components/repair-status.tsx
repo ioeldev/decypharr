@@ -25,7 +25,7 @@ export default function RepairStatus({ status }: { status: string }) {
       </Badge>
     );
 
-  if (['healthy', 'readable', 'resolved', 'completed', 'Submission complete'].includes(status))
+  if (['healthy', 'readable', 'pack_verified', 'resolved', 'completed', 'Submission complete'].includes(status))
     return (
       <Badge variant="success">
         <CheckCircle2 data-icon="inline-start" />

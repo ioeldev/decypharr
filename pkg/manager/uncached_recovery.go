@@ -207,6 +207,9 @@ func (m *Manager) CleanupUncached(ctx context.Context, job reacquire.Job) error 
 	if observation.Complete {
 		return errors.New("recovery completed during cleanup")
 	}
+	if observation.ProgressChanged(fallback) {
+		return errors.New("recovery progress changed during cleanup")
+	}
 	if !observation.Missing {
 		if err := client.DeleteTorrent(fallback.ProviderID); err != nil {
 			return err

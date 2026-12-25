@@ -242,10 +242,12 @@ at scan time. The findings and recovery queue below it continue to change.
   inconclusive results plus broken files neither restored nor queued by the run.
 
 For a confirmed Sonarr pack grab, the import observer samples one previously
-affected episode when the auditor is idle. A **Pack sample** result applies only
-to that file. Other episodes keep their own results until the next audit. An
-individual episode search or multiple observed downloads keep per-incident
-verification. A failed or inconclusive check after import appears in **Needs review**.
+affected episode when the auditor is idle. A successful **Pack sample** moves
+the other episodes covered by that recovery from **Recovering** to **Resolved**
+with the label **Pack verified**. Their individual read results stay unchanged.
+Use **Recheck** to read an episode directly. A failed or inconclusive check
+after import appears in **Needs review**. Individual episode searches and
+multiple observed downloads still require per-incident verification.
 
 ## Clearing queued repairs
 
@@ -734,6 +736,9 @@ import state. It removes only the owned provider placement and matching Arr queu
 records, without blocklisting, searching independently, or deleting library
 files. Remote deletion must be confirmed before capacity is released. Shared
 placements and uncertain outcomes retain their reservation for operator attention.
+Sonarr can list additional episodes for a whole-season download. Cleanup includes
+them only when the selected pack matches the season and Sonarr confirms those
+episodes belong to that series and season and still have no file.
 Turning the setting off prevents new submissions; accepted downloads continue to
 be monitored. Scheduled audits are controlled separately.
 
