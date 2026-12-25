@@ -21,9 +21,15 @@ export const router = createBrowserRouter([
       { path: 'setup', lazy: async () => ({ Component: (await import('../domains/setup/pages/setup.page')).default }) },
       { path: 'download', lazy: async () => ({ Component: (await import('../domains/downloads/pages/download.page')).default }) },
       { path: 'browse', lazy: async () => ({ Component: (await import('../domains/library/pages/browse/browse.page')).default }) },
-      { path: 'repair', lazy: async () => ({ Component: (await import('../domains/repair/pages/audit/audit.page')).default }) },
-      { path: 'repair/library', lazy: async () => ({ Component: (await import('../domains/repair/pages/library/library.page')).default }) },
-      { path: 'repair/reacquire', lazy: async () => ({ Component: (await import('../domains/repair/pages/recovery/recovery.page')).default }) },
+      {
+        path: 'repair',
+        lazy: async () => ({ Component: (await import('../domains/repair/repair-layout')).default }),
+        children: [
+          { index: true, lazy: async () => ({ Component: (await import('../domains/repair/pages/audit/audit.page')).default }) },
+          { path: 'library', lazy: async () => ({ Component: (await import('../domains/repair/pages/library/library.page')).default }) },
+          { path: 'reacquire', lazy: async () => ({ Component: (await import('../domains/repair/pages/recovery/recovery.page')).default }) },
+        ],
+      },
       { path: 'settings', lazy: async () => ({ Component: (await import('../domains/settings/pages/settings.page')).default }) },
       { path: 'stats', lazy: async () => ({ Component: (await import('../domains/statistics/pages/statistics.page')).default }) },
     ],

@@ -1,7 +1,13 @@
 import { z } from 'zod';
-import { jsonObjectSchema, stringValue } from '../../../../shared/api/json-response';
+import { jsonObjectSchema, stringValue, type JsonObject } from '../../../../shared/api/json-response';
+
+const count = z.number().int().nonnegative();
+const countsSchema = z.object({ attention: count, pending: count, active: count, resolved: count });
+export type FindingCounts = z.infer<typeof countsSchema>;
+export type FindingFilter = keyof FindingCounts | 'all';
 
 export const libraryFindingsPageSchema = z.object({
+  counts: countsSchema.optional(),
   findings: z.array(z.object({
     health: jsonObjectSchema.nullable(), job: jsonObjectSchema.nullable(), file: jsonObjectSchema,
     label: z.string(), category: z.enum(['pending', 'resolved', 'attention', 'active']), season: z.number().nullable(),
@@ -34,4 +40,15 @@ function timestamp(value: unknown): number {
   if (typeof value !== 'string') return 0;
   const time = Date.parse(value);
   return Number.isFinite(time) && time > 0 ? time : 0;
+}
+
+export function auditReadPercentage(stats: JsonObject): number | null {
+  const { probed, healthy } = stats;
+  if (typeof probed !== 'number' || typeof healthy !== 'number' || probed <= 0) return null;
+  if (healthy < 0 || healthy > probed) return null;
+
+  // Rounding must not present a partially readable library as fully readable.
+  if (healthy === probed) return 100;
+
+  return Math.min(99.99, Math.round(healthy * 10000 / probed) / 100);
 }

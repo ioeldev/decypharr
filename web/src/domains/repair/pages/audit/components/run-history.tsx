@@ -23,7 +23,7 @@ export default function RunHistory() {
     <Card>
       <CardHeader>
         <CardTitle>
-          <h2>Run History</h2>
+          <h2>Past checks</h2>
         </CardTitle>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-3">

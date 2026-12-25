@@ -1,3 +1,8 @@
+import { cn } from '@/shared/lib/classes';
+import { ArrowRight, CornerDownRight, Film, Tv, RefreshCw, Wrench } from 'lucide-react';
+import { Button } from '@/shared/components/ui/button';
+import RecoverySteps from '../../../components/recovery-steps';
+import { failureLabel, mediaLabel, repairTime } from '../../../repair-presentation';
 import RowActions from '@/shared/components/row-actions';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/shared/components/ui/dropdown-menu';
 import RepairListRow from '../../../components/repair-list-row';
@@ -13,9 +18,11 @@ import { findingChangedAt, type LibraryFinding as Finding } from '../library-fin
 
 export default function LibraryFinding({
   finding,
+  isGrouped,
   maxRetries,
 }: {
   finding: Finding;
+  isGrouped: boolean;
   maxRetries: number;
 }) {
   const queryClient = useQueryClient();
@@ -71,26 +78,65 @@ export default function LibraryFinding({
     return 'Action requested.';
   }
   const jobStatus = stringValue(job?.status);
-  const status = isPaused ? 'suspended' : jobStatus || stringValue(health?.status) || 'pending';
-  const reason =
-    health?.status === 'healthy'
-      ? 'Readable'
-      : stringValue(health?.failure_reason) || 'Awaiting a library read';
+  const isResolved = finding.category === 'resolved';
+  const isImported = jobStatus === 'ready' && !isResolved;
+  const jobId = stringValue(job?.id);
+  const title = mediaLabel(file, finding.label);
+  const Icon = file.arr_kind === 'sonarr' ? Tv : Film;
+  let status = jobStatus || stringValue(health?.status) || 'pending';
+  if (isResolved) status = 'readable';
+  if (isPaused) status = 'suspended';
+
+  function requestRepair(): void {
+    if (
+      !confirm(
+        `Request repair for ${title}? Sonarr or Radarr may remove and replace files according to your repair settings.`,
+      )
+    )
+      return;
+
+    action.mutate('repair');
+  }
+
+  const reason = health?.failure_reason
+    ? failureLabel(health.failure_reason)
+    : 'Awaiting a library read';
+  const diagnosis = health?.status === 'healthy' ? 'Read check passed' : reason;
+  const jobLink = `/repair/reacquire?job=${encodeURIComponent(jobId)}`;
   const changedAt = findingChangedAt(finding);
 
   return (
     <RepairListRow
       label={finding.label}
       title={
-        <h3 className="truncate" title={finding.label}>
-          {finding.label}
-        </h3>
+        <div className="flex min-w-0 items-center gap-3">
+          {isGrouped ? (
+            <CornerDownRight className="ml-5 size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <span
+              className={cn(
+                'grid size-10 shrink-0 place-items-center rounded-xl',
+                file.arr_kind === 'sonarr'
+                  ? 'bg-info-foreground/10 text-info-foreground'
+                  : 'bg-warning-foreground/10 text-warning-foreground',
+              )}
+            >
+              <Icon className="size-[18px]" />
+            </span>
+          )}
+          <div className="min-w-0">
+            <h3 className="truncate font-semibold" title={finding.label}>
+              {title}
+            </h3>
+            {isGrouped ? null : (
+              <p className="truncate text-xs font-normal text-muted-foreground">
+                {stringValue(file.arr_name)}
+              </p>
+            )}
+          </div>
+        </div>
       }
-      description={
-        <>
-          {stringValue(file.arr_name)} · {stringValue(job?.lastError) || reason}
-        </>
-      }
+      description={isImported ? 'Awaiting read check' : stringValue(job?.lastError) || diagnosis}
       status={<RepairStatus status={status} />}
       actions={
         <RowActions label={finding.label} disabled={action.isPending}>
@@ -100,25 +146,16 @@ export default function LibraryFinding({
           {canRetry ? (
             <DropdownMenuItem onSelect={() => action.mutate('retry')}>Retry Now</DropdownMenuItem>
           ) : null}
-          {canRepair ? (
-            <DropdownMenuItem
-              onSelect={() => {
-                if (confirm('Queue replacement through Sonarr/Radarr for this broken file?'))
-                  action.mutate('repair');
-              }}
-            >
-              Repair
-            </DropdownMenuItem>
-          ) : null}
+          {canRepair ? <DropdownMenuItem onSelect={requestRepair}>Repair</DropdownMenuItem> : null}
           {health || isActive ? (
             <DropdownMenuItem onSelect={() => action.mutate(isPaused ? 'resume' : 'pause')}>
               {isPaused ? 'Resume' : 'Suspend'}
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuSeparator />
-          {job?.status === 'needs_attention' ? (
+          {jobId ? (
             <DropdownMenuItem asChild>
-              <Link to="/repair/reacquire">Review Recovery</Link>
+              <Link to={jobLink}>View recovery job</Link>
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuItem asChild>
@@ -130,12 +167,15 @@ export default function LibraryFinding({
       }
       feedback={<ActionMessage state={action} />}
     >
-      <p className="break-words">{reason}</p>
+      {job ? (
+        <RecoverySteps status={jobStatus} readState={isResolved ? 'verified' : 'pending'} />
+      ) : null}
+      <p className="break-words">{diagnosis}</p>
       {job?.lastError ? (
         <p className="break-words text-destructive">{stringValue(job.lastError)}</p>
       ) : null}
-      {job?.status === 'ready' && finding.category !== 'resolved' ? (
-        <p>Imported; read validation pending.</p>
+      {isImported ? (
+        <p>Replacement imported. A successful read will resolve this finding.</p>
       ) : null}
       <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
         <div>
@@ -150,10 +190,37 @@ export default function LibraryFinding({
         </div>
         <div>
           <dt className="text-muted-foreground">Next attempt</dt>
-          <dd>{stringValue(job?.retryAt) || '—'}</dd>
+          <dd>{repairTime(job?.retryAt)}</dd>
         </div>
       </dl>
       <p className="break-all text-xs text-muted-foreground">{stringValue(file.source_path)}</p>
+      <div className="flex flex-wrap gap-2">
+        {health ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={action.isPending}
+            onClick={() => action.mutate('recheck')}
+          >
+            <RefreshCw data-icon="inline-start" />
+            Recheck
+          </Button>
+        ) : null}
+        {canRepair ? (
+          <Button size="sm" disabled={action.isPending} onClick={requestRepair}>
+            <Wrench data-icon="inline-start" />
+            Repair…
+          </Button>
+        ) : null}
+        {jobId ? (
+          <Button size="sm" variant="outline" asChild>
+            <Link to={jobLink}>
+              View recovery job
+              <ArrowRight data-icon="inline-end" />
+            </Link>
+          </Button>
+        ) : null}
+      </div>
       <RepairDiagnostics value={{ health, job, file }} />
     </RepairListRow>
   );

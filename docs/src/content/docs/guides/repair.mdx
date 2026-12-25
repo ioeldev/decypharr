@@ -50,8 +50,7 @@ It opens the library path in Decypharr's container and reads **64 KiB**. Mount t
 same library directories at the same paths used by the Arrs and Plex; absolute
 symlink targets must resolve in Decypharr's container too.
 
-Select **Audit library reads** in the Run modal for a one-off audit. Enable the
-same setting in Configuration to use this mode for scheduled runs
+Open **Repair → Run a health check** and select **Library audit** for a one-off audit. Configure scheduled library audits separately in Settings
 (`repair.library_audit: true`). It replaces the provider probe for that run.
 The Arr selection, skip-repair flags, recheck interval, ignore-last-checked,
 auto-repair and stop schedule apply. The source and torrent/NZB protocol filters
@@ -70,7 +69,7 @@ broken file, the audit skips the remaining files in that season; other seasons
 and movies continue concurrently. Run history reports these avoided reads as
 `skipped_season`, separately from confirmed broken files. Unread files retain
 their previous health and check timestamps. The confirmed incident is enough for
-auto-repair or **Fix broken** to replace all imported files in that season and
+auto-repair or **Repair all broken entries** to replace all imported files in that season and
 search for a season pack, with an episode-search fallback covering the whole
 season snapshot. If auto-repair restores the original file, the audit continues
 checking the season. Inconclusive reads do not trigger this shortcut.
@@ -84,7 +83,7 @@ to the worker setting, until they return.
 
 A missing target, a file smaller than the sample, an incomplete read, or an HTML/XML
 error document becomes **broken** only if confirmed by a
-second probe. Results appear in **View broken** with the library path and owning
+second probe. Results appear in **Broken entries** with the library path and owning
 Arr file ID. They use independent `library:` health keys, so a successful provider
 API check cannot overwrite a failed library read. The recheck action repeats the
 filesystem audit, even when the original torrent no longer exists. Results for
@@ -92,7 +91,7 @@ Arr file IDs that disappear after replacement are removed after a successful
 library enumeration. Clear-broken clears audit findings without deleting files
 from the mount.
 
-With auto-repair enabled, or when **Fix broken** is selected:
+With auto-repair enabled, or when **Repair all broken entries** is selected:
 
 1. Recheck the mount and library path; skip replacement if it is readable again.
 2. If the symlink maps to an existing torrent, try the original torrent through
@@ -164,9 +163,9 @@ new recoveries and stop the audit separately if needed.
 
 ## Repair dispatch queue
 
-**Fix broken** and auto-repair enqueue durable Arr recovery jobs. Completing the
+**Repair all broken entries** and auto-repair enqueue durable Arr recovery jobs. Completing the
 health-check run means recovery has been requested; it does not mean every media
-file has been replaced. Track actual imports in **Arr Reacquisition**.
+file has been replaced. Track actual imports in **Recovery jobs**.
 
 New automatic repair jobs share a global dispatch policy across Sonarr and Radarr:
 
@@ -234,13 +233,24 @@ as the older image/configuration.
 
 ### Library repair tracking
 
-**Repair → Library repair** shows audit incidents with diagnosis, recovery state,
-retry count, next eligible attempt, and per-file actions. It groups Sonarr files
-by season, supports filtering/search/pagination, and retains findings when Arr
-removes an old file during replacement. **Recheck**, **Repair**, **Retry now**, and
-**Suspend/Resume** act on the selected incident. Suspension stops future attempts;
-it does not cancel a download already running. Ambiguous remote actions are
-reviewed/acknowledged in **Arr Reacquisition** before starting other work.
+Open **Repair** in the sidebar to see **Library audit**. The most recent completed
+audit shows the results at the time of the check. The filters below it count current
+findings across all pages matching your search. Select a count to narrow the list.
+
+- **Needs review** covers failed jobs and jobs that require attention.
+- **Pending** includes findings awaiting repair, queued jobs and scheduled retries.
+- **Recovering** includes active jobs and imports awaiting a successful read.
+- **Resolved** means a read check succeeded.
+
+Expand a season to see the files on the current page. Open **Details** for the
+diagnosis, path, retry timing and available actions. **View recovery job** opens
+the linked job. Suspending a finding prevents future attempts. Downloads already
+in progress can continue.
+
+**Broken entries** lists confirmed failures from both library audits and provider
+checks. A library file can appear in both views. Clear the search and select
+**All sources** to access **Repair all broken entries**. This applies to every
+broken entry across pages.
 
 The observer attempts a library read after detecting a replacement import, when
 the auditor is idle. Otherwise the next audit or **Recheck** validates it. An Arr
@@ -255,7 +265,7 @@ example `https://sonarr.example.com/sonarr`. The API host stays unchanged.
 Audit status and recovery status poll independently with a 10-second request
 limit, automatic retries, and the last successful snapshot retained on errors.
 
-Pause/resume is available in **Arr Reacquisition**, alongside queued/in-flight
+Pause/resume is available in **Recovery jobs**, alongside queued/in-flight
 counts and the next dispatch time. It holds new repair dispatches without stopping
 the current audit, existing downloads/imports, or reconciliation of operations
 already started. Explicit manual reacquisitions and stream-triggered recoveries
@@ -280,16 +290,15 @@ The authenticated queue API is `GET /api/arr/reacquire/queue`. Pause or resume w
 ### Recovery progress in the UI
 
 The Health Checker distinguishes **Queued** recovery requests from **Restored**
-files confirmed readable immediately. A finished **Fix broken** run shows
+files confirmed readable immediately. A finished **Repair all broken entries** run shows
 **Submission complete**; recovery can still be running. Older run totals are
 labelled **Recovery requested (legacy)** because the two outcomes were not
 recorded separately.
 
-The **Recovery progress** panel polls while jobs remain outstanding, including
-after submission finishes. It shows queued, working, waiting for grab, downloading,
-waiting for import, imported, needs attention, failed, and cancelled jobs, with a
-link to the detailed Arr Reacquisition table. Imported means Arr confirmed a
-replacement; it is not a new filesystem read test.
+Open **Recovery jobs** to follow the queue after submission finishes. Use the
+status filter to find jobs and open **Details** to inspect a job's progress.
+**Imported** means Arr confirmed a replacement. Check **Library audit** for the
+result of the filesystem read.
 
 These live totals cover all retained repair jobs across runs, not a single scan
 or a count of media files. Clearing or expiring terminal job history changes the

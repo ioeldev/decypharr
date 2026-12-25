@@ -18,7 +18,7 @@ export default function VersionBadge() {
     : versionLabel;
 
   return (
-    <Badge asChild className="min-w-0 max-w-full overflow-hidden">
+    <Badge asChild variant="outline" className="min-w-0 max-w-full overflow-hidden">
       <a
         title={versionLabel}
         aria-label={versionLabel}

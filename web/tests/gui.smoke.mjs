@@ -21,9 +21,9 @@ try {
     '/api/config': configuration,
     '/api/browse/': { entries: [], total: 0, total_pages: 1 },
     '/api/repair/config': { enabled: true },
-    '/api/repair/status': { enabled: true, health_counts: {}, next_run_at: '' },
+    '/api/repair/status': { enabled: true, health_counts: { healthy: 12479, broken: 2, repairing: 4, unknown: 1 }, next_run_at: '2026-10-19T08:30:00Z' },
     '/api/repair/health': [{ entry_name: 'broken-entry', display_name: 'Broken media file with a long name', failure_reason: 'Provider no longer has a readable copy', status: 'broken', last_checked_at: '2026-10-18T12:00:00Z' }],
-    '/api/repair/runs': [{ id: 'run', started_at: '2026-10-18', status: 'completed', source: 'fix-broken:all', stats: { repaired: 1668 } }],
+    '/api/repair/runs': [{ id: 'audit', started_at: '2026-10-18T08:30:00Z', completed_at: '2026-10-18T08:42:00Z', status: 'completed', source: 'library-audit:no-auto-repair', stats: { probed: 12486, healthy: 12479, broken: 6, unknown: 1 } }, { id: 'run', started_at: '2026-10-18', status: 'completed', source: 'fix-broken:all', stats: { repaired: 1668 } }],
     '/api/arr/reacquire/queue/clear': { ids: ['queued-1', 'retry-2'] },
     '/api/arr/reacquire/queue': { paused: false, queued: 3, in_flight: 2, max_active: 10, searching: 1, search_workers: 3, total: 8, status_counts: { queued: 3, waiting_for_download: 1, waiting_for_import: 1, ready: 2, failed: 1 }, search_cooldowns: { shows: '2026-10-18T12:00:00Z' } },
     '/api/arr/reacquire/jobs': [{ id: 'job', status: 'needs_attention', arrName: 'shows', retryReason: 'no_download', createdAt: '2026-10-18', bindings: [{ arrName: 'shows', arrType: 'sonarr', seriesId: 9, episodeIds: [100], libraryPath: '/tv/Show/Season 1/Show.S01E01.mkv' }] }],
@@ -72,12 +72,34 @@ try {
         const pageNumber = Number(url.searchParams.get('page'));
         const search = url.searchParams.get('search');
         const fixture = fixtures[path];
+        if (url.searchParams.get('status') === 'all' && !search) {
+          const samples = [
+            ['Silo', 'S02E03', 'attention', 'needs_attention', 'library_target_missing'],
+            ['Silo', 'S02E04', 'active', 'waiting_for_download', 'library_target_missing'],
+            ['Arrival (2016)', '', 'pending', null, 'library_file_too_small'],
+            ['Severance', 'S01E07', 'active', 'searching', 'library_short_read'],
+            ['Dune Part Two (2024)', '', 'active', 'ready', 'library_target_missing'],
+            ['The Bear', 'S03E02', 'resolved', 'ready', ''],
+            ['Past Lives (2023)', '', 'pending', 'queued', 'library_short_read'],
+          ];
+          const findings = samples.map(([title, episode, category, status, failure], index) => {
+            const season = episode ? Number(episode.slice(1,3)) : null;
+            const sourcePath = episode ? `/tv/${title}/Season ${season}/${title}.${episode}.mkv` : `/movies/${title}/${title}.mkv`;
+            return {
+              label: title + (episode ? ' · ' + episode : ''), category, season,
+              file: { arr_name: episode ? 'Sonarr' : 'Radarr', arr_kind: episode ? 'sonarr' : 'radarr', media_id: index < 2 ? 9 : index, source_path: sourcePath },
+              health: { entry_name: 'library:' + index, status: failure ? 'broken' : 'healthy', failure_reason: failure },
+              job: status ? { id: index === 0 ? 'job' : 'job-' + index, status } : null,
+            };
+          });
+          return route.fulfill({ json: { ...fixture, findings, total: findings.length, counts: { attention: 1, active: 3, resolved: 1, pending: 2 } } });
+        }
         const findings = Array.from({ length: search ? 1 : 50 }, (_, index) => ({
           ...fixture.findings[0], label: search || `Example file ${pageNumber}-${index}`,
           health: { ...fixture.findings[0].health, entry_name: `incident-${pageNumber}-${index}` },
           file: index === 49 ? { ...fixture.findings[0].file, arr_name: 'movies', arr_kind: 'radarr', media_id: 10 } : fixture.findings[0].file,
         }));
-        return route.fulfill({ json: { ...fixture, findings, page: pageNumber, total: search ? 1 : 10000 } });
+        return route.fulfill({ json: { ...fixture, findings, page: pageNumber, total: search ? 1 : 10000, counts: { pending: search ? 1 : 10000, attention: 0, active: 0, resolved: 0 } } });
       }
       if (path === '/api/config' && delayConfiguration) {
         delayConfiguration = false;
@@ -86,7 +108,7 @@ try {
       assert.ok(path in fixtures, `Unmocked endpoint ${path}`);
       return route.fulfill({ json: fixtures[path] });
     });
-    for (const [path, title] of [['/', 'Queues'], ['/download', 'Add Downloads'], ['/browse', 'Browse Library'], ['/repair', 'Repair'], ['/repair/library', 'Library Findings'], ['/repair/reacquire', 'Recovery Jobs'], ['/settings', 'Settings'], ['/stats', 'Statistics']]) {
+    for (const [path, title] of [['/', 'Queues'], ['/download', 'Add Downloads'], ['/browse', 'Browse Library'], ['/repair', 'Broken entries'], ['/repair/library', 'Library audit'], ['/repair/reacquire', 'Recovery jobs'], ['/settings', 'Settings'], ['/stats', 'Statistics']]) {
       await page.goto(`http://127.0.0.1:${server.port}${prefix}${path}`);
       await page.getByRole('heading', { name: title, exact: true }).waitFor();
       await page.waitForTimeout(150);
@@ -142,7 +164,9 @@ try {
         const healthCheck = page.getByRole('dialog', { name: 'Run a health check' });
         await healthCheck.getByLabel('Protocol', { exact: true }).selectOption('nzb');
         await healthCheck.getByLabel('Automatically repair', { exact: true }).check();
-        await page.screenshot({ path: `/tmp/decypharr-health-check-${prefix ? 'base' : 'root'}.png` });
+        await page.setViewportSize({ width: 320, height: 812 });
+        assert.ok(await healthCheck.evaluate(panel => panel.scrollWidth <= panel.clientWidth), 'health check fits mobile drawer');
+        await page.setViewportSize({ width: 1440, height: 1000 });
         await healthCheck.getByRole('button', { name: 'Start health check', exact: true }).click();
         await healthCheck.getByRole('alert').filter({ hasText: 'Health check temporarily unavailable' }).waitFor();
         assert.equal(await healthCheck.getByLabel('Protocol', { exact: true }).inputValue(), 'nzb');
@@ -152,25 +176,52 @@ try {
         assert.equal(JSON.parse(startRequest.body).protocol, 'nzb');
         assert.equal(JSON.parse(startRequest.body).auto_repair, true);
         assert.equal(await page.getByRole('heading', { name: 'Run History', exact: true }).count(), 0);
-        assert.equal(await page.getByRole('progressbar', { name: 'Imported recovery jobs' }).getAttribute('aria-valuenow'), '25');
-        await page.getByRole('button', { name: 'Pause', exact: true }).click();
-        await page.getByText('New starts paused', { exact: true }).waitFor();
-        await page.getByText('2 recoveries in progress.', { exact: false }).waitFor();
-        await page.getByRole('button', { name: 'Resume', exact: true }).click();
-        await page.getByText('Recovering', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Run a health check', exact: true }).click();
+        await healthCheck.getByRole('radio', { name: /Library audit/ }).check();
+        await page.screenshot({ path: `/tmp/decypharr-health-check-${prefix ? 'base' : 'root'}.png`, animations: 'disabled' });
+        assert.equal(await healthCheck.getByLabel('Protocol', { exact: true }).count(), 0);
+        await healthCheck.getByRole('button', { name: 'Start health check' }).click();
+        await healthCheck.waitFor({ state: 'hidden' });
+        const auditRequest = mutations.findLast(mutation => mutation.path === '/api/repair/run');
+        assert.equal(JSON.parse(auditRequest.body).library_audit, true);
+        assert.equal(JSON.parse(auditRequest.body).auto_repair, false);
+        await page.getByLabel('Check source').selectOption('library');
+        await page.getByText('No matching entries.').waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Repair all broken entries' }).count(), 0);
+        await page.getByLabel('Check source').selectOption('all');
+        await page.getByLabel('Search broken entries').fill('readable copy');
         await page.getByRole('button', { name: 'Actions for Broken media file with a long name', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Recheck', exact: true }).click();
         await page.getByText('Recheck requested.', { exact: true }).waitFor();
-        await page.getByRole('tab', { name: 'Run history', exact: true }).click();
+        await page.getByRole('link', { name: 'Run history', exact: true }).click();
         await page.locator('article [data-slot=badge]').filter({ hasText: 'Submission complete' }).waitFor();
         await page.getByRole('button', { name: 'Details for run run', exact: true }).click();
         await page.getByText('Technical details', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Details for run run', exact: true }).click();
       }
       if (path === '/repair/library') {
+        await page.getByText('Awaiting read check', { exact: true }).waitFor();
+        await page.locator('article').getByText('Readable', { exact: true }).waitFor();
+        await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+        await page.screenshot({animations: 'disabled', path: `/tmp/decypharr-library-audit-${prefix ? 'base' : 'root'}.png`,fullPage:true});
+        await page.getByText('99.94%', { exact: true }).waitFor();
+        await page.setViewportSize({ width: 375, height: 812 });
+        await page.screenshot({ animations: 'disabled', path: `/tmp/decypharr-library-mobile-${prefix ? 'base' : 'root'}.png`, fullPage:true });
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await page.getByRole('button', {name:'Details for Silo · S02E03'}).click();
+        await page.getByRole('link', {name:'View recovery job'}).click();
+        await page.getByRole('link', { name: 'Show all jobs' }).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('job'), 'job');
+        await page.getByRole('link', { name: 'Repair', exact: true }).click();
+        await page.getByText('Pending', { exact: true }).click();
         await page.getByText('10000 findings · up to 50 per page', { exact: true }).waitFor();
         assert.equal(await page.locator('article').count(), 50);
         assert.equal(await page.locator('summary').filter({ hasText: 'Season 1' }).count(), 0, 'episodes are visible without expanding a season');
+        const season = page.getByRole('button', { name: /Show.*Season 1/ });
+        await season.click();
+        assert.equal(await page.locator('article:visible').count(), 1);
+        await season.click();
+        await page.getByText('Example file 1-0', { exact: true }).waitFor();
         const movie = page.getByRole('region', { name: 'Example file 1-49', exact: true });
         await movie.getByRole('button', { name: 'Details for Example file 1-49', exact: true }).click();
         await movie.getByText('Technical details', { exact: true }).waitFor();
@@ -199,10 +250,22 @@ try {
         await page.getByLabel('Search findings', { exact: true }).fill('A distant finding');
         const searched = await searchRequest;
         assert.equal(new URL(searched.url()).searchParams.get('page'), '1');
+        assert.equal(new URL(searched.url()).searchParams.get('status'), 'pending');
         await page.getByText('A distant finding', { exact: true }).waitFor({ state: 'attached' });
         assert.equal(await page.locator('article').count(), 1);
       }
       if (path === '/repair/reacquire') {
+        assert.equal(await page.getByRole('progressbar', { name: 'Imported recovery jobs' }).getAttribute('aria-valuenow'), '25');
+        await page.getByRole('button', { name: 'Pause', exact: true }).click();
+        await page.getByText('New starts paused', { exact: true }).waitFor();
+        await page.getByText('2 recoveries in progress.', { exact: false }).waitFor();
+        await page.getByRole('button', { name: 'Resume', exact: true }).click();
+        await page.getByText('Recovering', { exact: true }).waitFor();
+        await page.getByLabel('Job status').selectOption('queued');
+        await page.getByText('No matching jobs', { exact: true }).waitFor();
+        await page.getByLabel('Job status').selectOption('needs_attention');
+        await page.getByRole('button', { name: 'Details for job job' }).waitFor();
+        await page.getByLabel('Job status').selectOption('');
         await page.getByRole('button', { name: 'Clear Repair Queue', exact: true }).click();
         await page.getByText('1 repair jobs cancelled. 1 jobs skipped because they changed or are no longer eligible.', { exact: true }).waitFor();
         const clearedQueue = mutations.findLast(mutation => mutation.path === '/api/arr/reacquire/queue/clear');
@@ -219,7 +282,7 @@ try {
         await page.setViewportSize({ width: 1440, height: 1000 });
         await page.getByRole('button', { name: 'Actions for job job', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Retry Now', exact: true }).click();
-        await page.locator('article [data-slot=badge]').filter({ hasText: /^queued$/ }).waitFor({ timeout: 2000 });
+        await page.locator('article [data-slot=badge]').filter({ hasText: /^Queued$/ }).waitFor({ timeout: 2000 });
         await page.getByLabel('Recovery stages').locator('div').filter({ has: page.getByText('Queued', { exact: true }) }).getByText('4', { exact: true }).waitFor({ timeout: 2000 });
       }
     }

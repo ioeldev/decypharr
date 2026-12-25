@@ -1,3 +1,5 @@
+import RecoverySteps from '../../../components/recovery-steps';
+import { repairTime } from '../../../repair-presentation';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/shared/components/ui/dropdown-menu';
 import RowActions from '@/shared/components/row-actions';
@@ -18,10 +20,11 @@ import RecoveryMediaLabel from './recovery-media-label';
 type RecoveryJobProps = {
   job: JsonObject;
   isSelected: boolean;
+  isFocused: boolean;
   onSelect: (isSelected: boolean) => void;
 };
 
-export default function RecoveryJob({ job, isSelected, onSelect }: RecoveryJobProps) {
+export default function RecoveryJob({ job, isSelected, isFocused, onSelect }: RecoveryJobProps) {
   const action = useRecoveryJobActions(job);
   const uncached = objectValue(job.uncached);
   const binding = objectValue(arrayValue(job.bindings)[0]);
@@ -36,18 +39,20 @@ export default function RecoveryJob({ job, isSelected, onSelect }: RecoveryJobPr
       title={<RecoveryMediaLabel binding={binding} />}
       description={
         <>
-          {stringValue(job.arrName)} · {reason || stringValue(job.createdAt)}
+          {stringValue(job.arrName)} · {reason || repairTime(job.createdAt)}
           {job.paused ? ' · Suspended' : ''}
         </>
       }
       status={<RepairStatus status={status} />}
       selection={
-        <Checkbox
-          aria-label={`Select ${label}`}
-          disabled={!isTerminal}
-          checked={isSelected}
-          onCheckedChange={(isChecked) => onSelect(isChecked === true)}
-        />
+        isFocused ? null : (
+          <Checkbox
+            aria-label={`Select ${label}`}
+            disabled={!isTerminal}
+            checked={isSelected}
+            onCheckedChange={(isChecked) => onSelect(isChecked === true)}
+          />
+        )
       }
       actions={
         <RowActions label={label} disabled={action.isPending}>
@@ -83,10 +88,11 @@ export default function RecoveryJob({ job, isSelected, onSelect }: RecoveryJobPr
       }
       feedback={<ActionMessage state={action} />}
     >
+      <RecoverySteps status={status} />
       <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
         <div>
           <dt className="text-muted-foreground">Created</dt>
-          <dd>{stringValue(job.createdAt) || '—'}</dd>
+          <dd>{repairTime(job.createdAt)}</dd>
         </div>
         <div>
           <dt className="text-muted-foreground">Attempts</dt>
@@ -94,7 +100,7 @@ export default function RecoveryJob({ job, isSelected, onSelect }: RecoveryJobPr
         </div>
         <div>
           <dt className="text-muted-foreground">Next attempt</dt>
-          <dd>{stringValue(job.retryAt) || '—'}</dd>
+          <dd>{repairTime(job.retryAt)}</dd>
         </div>
       </dl>
       {job.uncached ? (
@@ -105,7 +111,7 @@ export default function RecoveryJob({ job, isSelected, onSelect }: RecoveryJobPr
           </div>
           <div>
             <dt className="text-muted-foreground">Last byte progress</dt>
-            <dd>{stringValue(uncached.lastProgressAt) || 'Waiting for observation'}</dd>
+            <dd>{repairTime(uncached.lastProgressAt)}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Capacity reserved</dt>
@@ -121,7 +127,11 @@ export default function RecoveryJob({ job, isSelected, onSelect }: RecoveryJobPr
           Observation unavailable: {stringValue(job.observationError)}
         </p>
       ) : null}
-      <p className="break-all text-xs text-muted-foreground">{stringValue(binding.libraryPath) || stringValue(binding.entryFileName) || stringValue(binding.entryName)}</p>
+      <p className="break-all text-xs text-muted-foreground">
+        {stringValue(binding.libraryPath) ||
+          stringValue(binding.entryFileName) ||
+          stringValue(binding.entryName)}
+      </p>
       <RepairDiagnostics value={job} />
     </RepairListRow>
   );

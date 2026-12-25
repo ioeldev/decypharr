@@ -61,7 +61,7 @@ export default function RecoveryQueue() {
   const stages = [
     { label: 'Queued', count: summary.queued, icon: Clock3, color: 'text-muted-foreground' },
     {
-      label: 'Finding a replacement',
+      label: 'Searching',
       count: summary.searching,
       icon: Search,
       color: 'text-primary',
@@ -88,13 +88,13 @@ export default function RecoveryQueue() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="max-sm:flex max-sm:flex-col">
         <CardTitle>
           <h2>Recovery queue</h2>
         </CardTitle>
         <CardDescription>
           {summary.inFlight > 0 ? `${summary.inFlight} recoveries in progress. ` : ''}
-          {status.paused ? 'New starts are paused; active recoveries continue.' : summary.activity}
+          {status.paused ? 'New starts are paused. Active recoveries continue.' : summary.activity}
         </CardDescription>
         <CardAction className="col-start-1 row-start-3 flex flex-wrap items-center gap-2 justify-self-start pt-2 sm:col-start-2 sm:row-start-1 sm:justify-self-end sm:pt-0">
           <Badge variant={queueVariant}>
@@ -129,12 +129,15 @@ export default function RecoveryQueue() {
             <AlertDescription>{stringValue(status.error)}</AlertDescription>
           </Alert>
         ) : null}
-        <dl aria-label="Recovery stages" className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+        <dl
+          aria-label="Recovery stages"
+          className="grid gap-2 sm:grid-cols-5 sm:divide-x sm:border-y sm:py-4"
+        >
           {stages.map(({ label, count, icon: Icon, color }) => (
             <div
               key={label}
               className={cn(
-                'flex min-w-0 flex-col gap-2 rounded-lg border bg-muted/30 p-3',
+                'flex min-w-0 items-center justify-between gap-2 sm:flex-col sm:items-start sm:px-2 sm:py-1 lg:px-4',
                 count > 0 ? color : 'text-muted-foreground',
               )}
             >
@@ -142,7 +145,7 @@ export default function RecoveryQueue() {
                 <Icon className="size-4 shrink-0" />
                 {label}
               </dt>
-              <dd className="text-2xl font-semibold tabular-nums">{count}</dd>
+              <dd className="text-lg font-semibold tabular-nums sm:text-3xl">{count}</dd>
             </div>
           ))}
         </dl>
@@ -155,13 +158,13 @@ export default function RecoveryQueue() {
               {summary.attention > 0 ? (
                 <Badge variant="destructive">
                   <TriangleAlert data-icon="inline-start" />
-                  {summary.attention} need attention
+                  {summary.attention} {summary.attention === 1 ? 'needs' : 'need'} attention
                 </Badge>
               ) : null}
             </div>
             <Progress aria-label="Imported recovery jobs" value={summary.importedPercent} />
             <p className="text-xs text-muted-foreground">
-              Imported replacements are checked separately for library health.
+              Library audit checks readability after import.
             </p>
           </div>
         ) : null}
@@ -173,7 +176,8 @@ export default function RecoveryQueue() {
               {numberValue(status.searching)} / {numberValue(status.search_workers)} search workers
             </p>
             <p>
-              {numberValue(status.uncached_reserved)} / {numberValue(status.max_uncached_recoveries) || 1} uncached slots reserved ·{' '}
+              {numberValue(status.uncached_reserved)} /{' '}
+              {numberValue(status.max_uncached_recoveries) || 1} uncached slots reserved ·{' '}
               {numberValue(status.uncached_waiting)} waiting ·{' '}
               {numberValue(status.uncached_cleanup_pending)} awaiting cleanup
             </p>

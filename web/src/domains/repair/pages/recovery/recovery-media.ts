@@ -1,3 +1,4 @@
+import { filenameEpisode } from '../../filename-episode';
 import { arrayValue, numberValue, objectValue, stringValue, type JsonObject } from '../../../../shared/api/json-response';
 
 export function recoveryMedia(binding: JsonObject, details: JsonObject = {}): { label: string; filename: string; path: string } {
@@ -29,12 +30,8 @@ function episodeLabel({ binding, details, filename, parent }: { binding: JsonObj
     return [...labels].join(', ') + (episodes.length < episodeIds.size ? ' · other episodes unavailable' : '');
   }
 
-  // Arr episode IDs are not episode numbers. Filenames are only a display fallback.
-  const match = filename.match(/(?:^|[ ._-])(S\d+[ ._-]*E\d+(?:(?:[ ._-]*E|[ ._-]*-[ ._-]*E?)\d+)*)(?=$|[ ._-])/i);
-  if (match?.[1]) return match[1].replace(/[ ._]/g, '').toUpperCase();
-
-  const alternate = filename.match(/(?:^|[ ._-])(\d+)x(\d+)(?=$|[ ._-])/i);
-  if (alternate) return `S${pad(Number(alternate[1]))}E${pad(Number(alternate[2]))}`;
+  const episode = filenameEpisode(filename);
+  if (episode) return episode;
 
   const folderSeason = parent.match(/^(?:season|saison)\s+(\d+)$/i);
   const season = binding.seasonNumber ?? (folderSeason ? Number(folderSeason[1]) : null);

@@ -77,7 +77,7 @@ Open `http://YOUR_DOCKER_HOST:8282`, complete registration/setup as prompted, an
 
 ### Run a detection-only audit
 
-Check library mounts and permissions first. Go to **Repair → Health checks → Run a health check**, enable **Audit imported library files**, and turn **Automatically repair** off for the initial run. Inspect the findings before choosing **Repair all broken entries** or enabling scheduled automatic repairs.
+Check library mounts and permissions first. Open **Repair → Run a health check**, select **Library audit**, and leave **Automatically repair** off for the initial run. Choose **Start health check**. Review the results under **Library audit** before using **Broken entries → Repair all broken entries** or enabling scheduled automatic repairs.
 
 Recovery can delete broken imported-file records/files through Sonarr/Radarr and request replacements. **Replace Whole Season** can replace all imported files in an affected season. A finished audit or repair-submission run does not mean replacement downloads and imports have finished; follow the recovery queue and confirm readability.
 

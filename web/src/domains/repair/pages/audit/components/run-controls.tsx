@@ -17,17 +17,18 @@ export default function RunControls() {
   return (
     <Sheet open={isOpen} onOpenChange={setIsOpen}>
       <SheetTrigger asChild>
-        <Button>
+        <Button size="lg" aria-label="Run a health check" className="max-sm:px-3">
           <ScanLine data-icon="inline-start" />
-          Run a health check
+          <span className="hidden sm:inline">Run a health check</span>
+          <span className="sm:hidden">Check</span>
         </Button>
       </SheetTrigger>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-md">
-        <SheetHeader>
-          <SheetTitle>Run a health check</SheetTitle>
-          <SheetDescription>
-            Choose what to check. Follow the run’s progress on the repair page.
-          </SheetDescription>
+      <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+        <SheetHeader className="gap-2 border-b p-6">
+          <SheetTitle className="text-xl font-semibold tracking-tight">
+            Run a health check
+          </SheetTitle>
+          <SheetDescription>Choose what to check and how to respond to failures.</SheetDescription>
         </SheetHeader>
         <HealthCheckForm onStarted={() => setIsOpen(false)} />
       </SheetContent>

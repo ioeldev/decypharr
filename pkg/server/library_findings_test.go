@@ -60,6 +60,9 @@ func TestLibraryFindingPagination(t *testing.T) {
 		t.Fatal(options, err)
 	}
 	page := paginateLibraryFindings(findings, options)
+	if page.Counts["active"] != 10000 {
+		t.Fatalf("counts should include all pages: %v", page.Counts)
+	}
 	if page.Total != 10000 || len(page.Findings) != 100 || page.Page != 100 {
 		t.Fatalf("unexpected page: total=%d page=%d size=%d", page.Total, page.Page, len(page.Findings))
 	}
@@ -79,6 +82,9 @@ func TestLibraryFindingPagination(t *testing.T) {
 	}
 	options.Status = "resolved"
 	page = paginateLibraryFindings(findings, options)
+	if page.Counts["active"] != 1 || page.Counts["resolved"] != 0 {
+		t.Fatalf("counts should respect search and ignore status selection: %v", page.Counts)
+	}
 	if page.Total != 0 || page.Page != 1 || page.Findings == nil {
 		t.Fatal("invalid empty page")
 	}

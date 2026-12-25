@@ -1,19 +1,15 @@
-import { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
-  BarChart3,
+  Activity,
+  ChartNoAxesCombined,
+  CloudLightning,
   Download,
-  FolderOpen,
-  LayoutDashboard,
-  Moon,
-  Settings2,
-  Sun,
-  Wrench,
   FileText,
+  FolderOpen,
+  LayoutGrid,
+  Settings2,
 } from 'lucide-react';
-import { savePreference } from '@/shared/browser/preferences';
 import { appUrl } from '@/shared/api/client';
-import { Button } from '@/shared/components/ui/button';
 import {
   Sidebar,
   SidebarContent,
@@ -24,83 +20,89 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarSeparator,
   useSidebar,
 } from '@/shared/components/ui/sidebar';
+import RepairNavigation from '@/domains/repair/components/repair-navigation';
 import VersionBadge from './components/version-badge';
 
 const links = [
-  { path: '/', title: 'Dashboard', icon: LayoutDashboard },
+  { path: '/', title: 'Dashboard', icon: LayoutGrid },
   { path: '/download', title: 'Download', icon: Download },
   { path: '/browse', title: 'Browse', icon: FolderOpen },
-  { path: '/repair', title: 'Repair', icon: Wrench },
-  { path: '/stats', title: 'Statistics', icon: BarChart3 },
-  { path: '/settings', title: 'Settings', icon: Settings2 },
+  { path: '/repair', title: 'Repair', icon: Activity, landing: '/repair/library' },
+  { path: '/stats', title: 'Statistics', icon: ChartNoAxesCombined },
 ];
+
 export default function Navigation() {
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? 'dark');
   const { pathname } = useLocation();
   const { setOpenMobile } = useSidebar();
-  function toggleTheme(): void {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = nextTheme;
-    savePreference('theme', nextTheme);
-    setTheme(nextTheme);
-  }
+
   return (
     <Sidebar>
-      <SidebarHeader className="gap-2 p-4">
+      <SidebarHeader className="px-5 py-6">
         <Link
-          className="flex items-center gap-3 font-semibold tracking-tight"
+          className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-foreground"
           to="/"
           onClick={() => setOpenMobile(false)}
         >
-          <img src={appUrl('images/logo.png')} alt="" className="size-9" />
-          <span className="text-xl">Decypharr</span>
+          <span className="grid size-9 place-items-center rounded-xl bg-primary text-primary-foreground">
+            <CloudLightning className="size-[22px]" />
+          </span>
+          Decypharr
         </Link>
-        <p className="text-xs text-muted-foreground">Your media, connected.</p>
       </SidebarHeader>
-      <SidebarSeparator />
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+        <SidebarGroup className="gap-2 px-3">
+          <SidebarGroupLabel className="text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
+            Workspace
+          </SidebarGroupLabel>
           <nav aria-label="Main navigation">
-            <SidebarMenu>
-              {links.map(({ path, title, icon: Icon }) => (
+            <SidebarMenu className="gap-1">
+              {links.map(({ path, title, icon: Icon, landing }) => (
                 <SidebarMenuItem key={path}>
                   <SidebarMenuButton
                     asChild
                     isActive={path === '/' ? pathname === path : pathname.startsWith(path)}
-                    size="default"
                   >
-                    <NavLink to={path} end={path === '/'} onClick={() => setOpenMobile(false)}>
+                    <NavLink
+                      to={landing ?? path}
+                      end={path === '/'}
+                      onClick={() => setOpenMobile(false)}
+                    >
                       <Icon />
                       <span>{title}</span>
                     </NavLink>
                   </SidebarMenuButton>
+                  {path === '/repair' && pathname.startsWith('/repair') ? (
+                    <RepairNavigation />
+                  ) : null}
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
           </nav>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="gap-3 p-4">
-        <SidebarMenu>
+      <SidebarFooter className="gap-4 p-3">
+        <SidebarMenu className="gap-1">
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
               <a href={appUrl('debug/logs')} target="_blank" rel="noreferrer">
                 <FileText />
-                <span>Logs</span>
+                Logs
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild isActive={pathname === '/settings'}>
+              <NavLink to="/settings" onClick={() => setOpenMobile(false)}>
+                <Settings2 />
+                Settings
+              </NavLink>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
         </SidebarMenu>
-        <Button variant="outline" onClick={() => toggleTheme()}>
-          {theme === 'dark' ? <Sun data-icon="inline-start" /> : <Moon data-icon="inline-start" />}
-          {theme === 'dark' ? 'Light theme' : 'Dark theme'}
-        </Button>
-        <div className="flex justify-between items-center gap-2 text-xs text-muted-foreground">
-          <span>Decypharr</span>
+        <div className="flex items-center justify-between gap-1 border-t px-3 py-3 text-xs text-muted-foreground">
+          <span>Version</span>
           <VersionBadge />
         </div>
       </SidebarFooter>

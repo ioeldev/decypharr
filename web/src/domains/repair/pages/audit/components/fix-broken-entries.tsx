@@ -18,7 +18,6 @@ export default function FixBrokenEntries() {
   return (
     <div className="flex flex-col items-start gap-2">
       <Button
-        size="sm"
         variant="outline"
         disabled={action.isPending}
         onClick={() => {

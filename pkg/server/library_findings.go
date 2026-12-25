@@ -37,6 +37,7 @@ type libraryPageOptions struct {
 }
 type libraryFindingsPage struct {
 	Findings   []libraryFinding `json:"findings"`
+	Counts     map[string]int   `json:"counts"`
 	Total      int              `json:"total"`
 	Page       int              `json:"page"`
 	Limit      int              `json:"limit"`
@@ -70,21 +71,19 @@ func parseLibraryPage(values url.Values) (libraryPageOptions, error) {
 }
 
 func paginateLibraryFindings(findings []libraryFinding, options libraryPageOptions) libraryFindingsPage {
+	counts := map[string]int{"pending": 0, "attention": 0, "active": 0, "resolved": 0}
 	filtered := make([]libraryFinding, 0, len(findings))
 	for _, finding := range findings {
+		if options.Search != "" && !matchesLibrarySearch(finding, options.Search) {
+			continue
+		}
+
+		// Keep every category count scoped to the search, before filtering and paging.
+		counts[finding.Category]++
 		if options.Status != "" && options.Status != "all" && options.Status != finding.Category {
 			continue
 		}
-		searchable := finding.Label + " " + finding.File.ArrName + " " + finding.File.SourcePath
-		if finding.Health != nil {
-			searchable += " " + finding.Health.FailureReason
-		}
-		if finding.Job != nil {
-			searchable += " " + finding.Job.LastError
-		}
-		if !strings.Contains(strings.ToLower(searchable), options.Search) {
-			continue
-		}
+
 		filtered = append(filtered, finding)
 	}
 	nameOrder := collate.New(language.Und, collate.Numeric, collate.IgnoreCase)
@@ -103,7 +102,18 @@ func paginateLibraryFindings(findings []libraryFinding, options libraryPageOptio
 	total := len(filtered)
 	page := min(options.Page, max(1, (total+options.Limit-1)/options.Limit))
 	start := (page - 1) * options.Limit
-	return libraryFindingsPage{Findings: filtered[start:min(start+options.Limit, total)], Total: total, Page: page, Limit: options.Limit}
+	return libraryFindingsPage{Findings: filtered[start:min(start+options.Limit, total)], Counts: counts, Total: total, Page: page, Limit: options.Limit}
+}
+
+func matchesLibrarySearch(finding libraryFinding, search string) bool {
+	searchable := finding.Label + " " + finding.File.ArrName + " " + finding.File.SourcePath
+	if finding.Health != nil {
+		searchable += " " + finding.Health.FailureReason
+	}
+	if finding.Job != nil {
+		searchable += " " + finding.Job.LastError
+	}
+	return strings.Contains(strings.ToLower(searchable), search)
 }
 
 func buildLibraryFindings(incidents []*storage.EntryHealth, jobs []reacquire.Job) []libraryFinding {
