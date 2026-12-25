@@ -79,12 +79,17 @@ export default function LibraryFinding({
   }
   const jobStatus = stringValue(job?.status);
   const isResolved = finding.category === 'resolved';
+  const isArchived = finding.category === 'archived';
+  const skippedEpisodes = finding.skippedEpisodes ?? 0;
   const failedImportCheck = jobStatus === 'ready' && finding.category === 'attention';
-  const isImported = jobStatus === 'ready' && !isResolved && !failedImportCheck;
+  const isImported = jobStatus === 'ready' && finding.category === 'active';
   const jobId = stringValue(job?.id);
   const title = mediaLabel(file, finding.label);
   const Icon = file.arr_kind === 'sonarr' ? Tv : Film;
   let status = jobStatus || stringValue(health?.status) || 'pending';
+  if (finding.category === 'broken') status = 'broken';
+  if (finding.category === 'inconclusive') status = 'unknown';
+  if (isArchived) status = 'archived';
   if (failedImportCheck) status = 'needs_attention';
   if (isResolved) status = 'readable';
   if (isPaused) status = 'suspended';
@@ -105,7 +110,9 @@ export default function LibraryFinding({
     : 'Awaiting a library read';
   const isPackSample = jobId !== '' && health?.pack_sample_job_id === jobId;
   const readResult = health?.status === 'healthy' ? 'Read check passed' : reason;
-  const diagnosis = isPackSample ? `Pack sample · ${readResult}` : readResult;
+  const readSummary = isPackSample ? `Pack sample · ${readResult}` : readResult;
+  const skippedLabel = skippedEpisodes === 1 ? '1 episode skipped' : `${skippedEpisodes} episodes skipped`;
+  const diagnosis = skippedEpisodes > 0 ? `${skippedLabel} · ${readSummary}` : readSummary;
   const jobLink = `/repair/reacquire?job=${encodeURIComponent(jobId)}`;
   const changedAt = findingChangedAt(finding);
 
@@ -151,7 +158,7 @@ export default function LibraryFinding({
             <DropdownMenuItem onSelect={() => action.mutate('retry')}>Retry Now</DropdownMenuItem>
           ) : null}
           {canRepair ? <DropdownMenuItem onSelect={requestRepair}>Repair</DropdownMenuItem> : null}
-          {health || isActive ? (
+          {(health || isActive) && !isArchived ? (
             <DropdownMenuItem onSelect={() => action.mutate(isPaused ? 'resume' : 'pause')}>
               {isPaused ? 'Resume' : 'Suspend'}
             </DropdownMenuItem>
@@ -171,10 +178,13 @@ export default function LibraryFinding({
       }
       feedback={<ActionMessage state={action} />}
     >
-      {job ? (
+      {job && !isArchived ? (
         <RecoverySteps status={jobStatus} readState={isResolved ? 'verified' : 'pending'} />
       ) : null}
       {isImported ? null : <p className="break-words">{diagnosis}</p>}
+      {skippedEpisodes > 0 ? (
+        <p>Whole-season replacement is enabled. The audit stopped checking this season at the first confirmed failure. Skipped episodes keep their previous read results.</p>
+      ) : null}
       {isPackSample ? (
         <p>One episode was sampled after import. Other episodes keep their own read results.</p>
       ) : null}

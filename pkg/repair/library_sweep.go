@@ -15,8 +15,11 @@ type librarySweep struct {
 	run     *storage.RepairRun
 	mu      sync.Mutex
 	// Each group starts at the first broken file. The tail has not been read.
-	pending [][]*storage.EntryHealth
-	retries []*storage.EntryHealth
+	pending        [][]*storage.EntryHealth
+	retries        []*storage.EntryHealth
+	removed        []string
+	resolutions    []*storage.EntryHealth
+	skippedSeasons [][]*storage.EntryHealth
 }
 
 var errLibraryBusy = errors.New("library_io_busy: all read workers remained occupied for 30 seconds")
@@ -42,6 +45,9 @@ func (r *Service) executeLibraryAudit(ctx context.Context, run *storage.RepairRu
 		r.finalizeRun(run, storage.RepairRunFailed, err.Error(), "")
 	default:
 		r.finalizeRun(run, storage.RepairRunCompleted, "", "")
+		if run.Status == storage.RepairRunCompleted && opts.IgnoreLastChecked && !run.LibraryReport.Targeted {
+			sweep.reconcileFindings()
+		}
 	}
 }
 
@@ -50,6 +56,7 @@ func (s *librarySweep) execute(ctx context.Context, opts RunOptions, replaceWhol
 	if err != nil {
 		return err
 	}
+	s.removed = selection.removed
 	if len(selection.files) == 0 {
 		return nil
 	}
@@ -128,6 +135,9 @@ func (s *librarySweep) record(group []*storage.EntryHealth, result libraryProbeR
 	switch result.status {
 	case storage.HealthHealthy:
 		stats.Healthy++
+		if !group[0].LastFailedAt.IsZero() && !group[0].LibraryArchived {
+			s.resolutions = append(s.resolutions, group[0])
+		}
 		if wasBroken {
 			report.ReadableAgain++
 		}
@@ -137,6 +147,9 @@ func (s *librarySweep) record(group []*storage.EntryHealth, result libraryProbeR
 			report.NewBroken++
 		}
 		stats.SkippedSeason += len(group) - 1
+		if len(group) > 1 {
+			s.skippedSeasons = append(s.skippedSeasons, group)
+		}
 		s.pending = append(s.pending, group)
 	default:
 		stats.Unknown++

@@ -344,10 +344,26 @@ Open **Repair** in the sidebar to see **Library audit**. The latest audit
 shows the results at the time of the check. The filters below it count current
 findings across all pages matching your search. Select a count to narrow the list.
 
-- **Needs review** covers failed jobs and jobs that require attention.
-- **Pending** includes findings awaiting repair, queued jobs and scheduled retries.
+- **Broken** covers confirmed failures awaiting a recovery request.
+- **Inconclusive** covers checks that could not confirm a failure. The next
+  audit selects them again, even within the usual recheck interval.
+- **Needs review** covers failed jobs and imports that failed verification.
+- **Pending** includes queued jobs and scheduled retries.
 - **Recovering** includes active jobs and imports awaiting a successful read.
-- **Resolved** means a read check succeeded.
+- **Resolved** means a read check succeeded after a confirmed failure.
+- **Archived** lists files no longer imported in Sonarr or Radarr, outside
+  **All findings**. Ongoing recoveries and failures needing review stay visible.
+
+After a successful full audit, Decypharr archives removed files and drops
+findings that have stayed resolved for 30 days from the list. It keeps file
+health and recovery history for future checks. A failed, cancelled, targeted or
+incremental audit does not perform this cleanup. No media files are deleted by
+this step.
+
+With **Replace Whole Season** enabled, the first confirmed failure shows how
+many episodes the full audit skipped. Previous inconclusive results for these
+episodes are grouped under that failure. Their last read results are unchanged.
+Confirmed failures, suspended findings and jobs keep their own records.
 
 Expand a season to see the files on the current page. Open **Details** for the
 diagnosis, path, retry timing and available actions. **View recovery job** opens

@@ -179,6 +179,7 @@ func seasonOf(file *storage.BrokenFile) librarySeason {
 
 type librarySelection struct {
 	files       []*storage.EntryHealth
+	removed     []string
 	seasonSizes map[librarySeason]int
 }
 
@@ -275,8 +276,12 @@ func (r *Service) collectLibraryAuditFiles(ctx context.Context, opts RunOptions)
 		_ = r.storage.ForEachEntryHealth(func(h *storage.EntryHealth) error {
 			if f := h.LibraryFile; f != nil && f.ArrName == instance.Name && f.ArrFingerprint == instance.Fingerprint() && !seen[h.EntryName] {
 				if !h.LastFailedAt.IsZero() {
+					if !h.LibraryRemoved || !h.LibraryArchived {
+						selection.removed = append(selection.removed, h.EntryName)
+					}
 					if !h.LibraryRemoved {
 						h.LibraryRemoved = true
+						h.LibrarySkippedEntries = nil
 						h.Status = storage.HealthUnknown
 						h.FailureReason = "library_file_removed_from_arr"
 						h.BrokenFiles = nil
@@ -348,6 +353,10 @@ func (r *Service) readLibraryFile(ctx context.Context, h *storage.EntryHealth, s
 		h.Protocol = broken.Protocol
 	}
 	h.PackSampleJobID = sampleJobID
+	h.LibrarySkippedEntries = nil
+	if result.status != storage.HealthHealthy {
+		h.LibraryArchived = false
+	}
 	h.Status = result.status
 	h.FailureReason = result.reason
 	h.FileCount = 1

@@ -23,12 +23,13 @@ var librarySeasonFilename = regexp.MustCompile(`(?i)(?:^|[ ._-])S(\d+)E\d+(?:$|[
 // Library pages contain bounded summaries; recovery history and bindings are not
 // duplicated into every finding. Pagination counts files, including within seasons.
 type libraryFinding struct {
-	Health   *storage.EntryHealth `json:"health"`
-	Job      *reacquire.Job       `json:"job"`
-	File     storage.BrokenFile   `json:"file"`
-	Label    string               `json:"label"`
-	Category string               `json:"category"`
-	Season   *int                 `json:"season"`
+	Health          *storage.EntryHealth `json:"health"`
+	Job             *reacquire.Job       `json:"job"`
+	File            storage.BrokenFile   `json:"file"`
+	Label           string               `json:"label"`
+	Category        string               `json:"category"`
+	Season          *int                 `json:"season"`
+	SkippedEpisodes int                  `json:"skippedEpisodes,omitempty"`
 }
 
 type libraryPageOptions struct {
@@ -61,7 +62,7 @@ func parseLibraryPage(values url.Values) (libraryPageOptions, error) {
 		}
 	}
 	options.Limit = min(options.Limit, 100)
-	if !slices.Contains([]string{"", "all", "pending", "active", "attention", "resolved"}, options.Status) {
+	if !slices.Contains([]string{"", "all", "broken", "inconclusive", "pending", "active", "attention", "resolved", "archived"}, options.Status) {
 		return options, fmt.Errorf("invalid finding status")
 	}
 	if !slices.Contains([]string{"", "changed", "checked", "name", "retry"}, options.Sort) {
@@ -71,7 +72,7 @@ func parseLibraryPage(values url.Values) (libraryPageOptions, error) {
 }
 
 func paginateLibraryFindings(findings []libraryFinding, options libraryPageOptions) libraryFindingsPage {
-	counts := map[string]int{"pending": 0, "attention": 0, "active": 0, "resolved": 0}
+	counts := map[string]int{"broken": 0, "inconclusive": 0, "pending": 0, "attention": 0, "active": 0, "resolved": 0, "archived": 0}
 	filtered := make([]libraryFinding, 0, len(findings))
 	for _, finding := range findings {
 		if options.Search != "" && !matchesLibrarySearch(finding, options.Search) {
@@ -80,6 +81,9 @@ func paginateLibraryFindings(findings []libraryFinding, options libraryPageOptio
 
 		// Keep every category count scoped to the search, before filtering and paging.
 		counts[finding.Category]++
+		if finding.Category == "archived" && options.Status != "archived" {
+			continue
+		}
 		if options.Status != "" && options.Status != "all" && options.Status != finding.Category {
 			continue
 		}
@@ -158,7 +162,7 @@ func buildLibraryFindings(incidents []*storage.EntryHealth, jobs []reacquire.Job
 				}
 			}
 		}
-		if matched || !isLibrary {
+		if matched || !isLibrary || job.Status == reacquire.StatusCancelled {
 			continue
 		}
 		for _, binding := range job.Bindings {
@@ -172,7 +176,37 @@ func buildLibraryFindings(incidents []*storage.EntryHealth, jobs []reacquire.Job
 			findings = append(findings, newLibraryFinding(nil, &job, file))
 		}
 	}
-	return findings
+	return visibleLibraryFindings(findings)
+}
+
+// Apply retention after joining jobs. Otherwise an old import can reappear as
+// an orphan, or an active recovery can disappear with its old library file.
+func visibleLibraryFindings(findings []libraryFinding) []libraryFinding {
+	skipped := make(map[string]*storage.EntryHealth)
+	for index := range findings {
+		finding := &findings[index]
+		health := finding.Health
+		if health == nil || health.Status != storage.HealthBroken {
+			continue
+		}
+		finding.SkippedEpisodes = len(health.LibrarySkippedEntries)
+		for _, name := range health.LibrarySkippedEntries {
+			skipped[name] = health
+		}
+		health.LibrarySkippedEntries = nil
+	}
+	return slices.DeleteFunc(findings, func(finding libraryFinding) bool {
+		health := finding.Health
+		if health == nil || health.LibraryPaused {
+			return false
+		}
+		if finding.Category == "resolved" && health.LibraryArchived {
+			return true
+		}
+		parent := skipped[health.EntryName]
+		return parent != nil && finding.Category == "inconclusive" && finding.Job == nil &&
+			!health.LibraryRemoved && health.LastCheckedAt.Before(parent.LastCheckedAt)
+	})
 }
 
 func libraryFileIdentities(file storage.BrokenFile) []libraryIdentity {
@@ -198,7 +232,7 @@ func libraryBindingIdentities(binding reacquire.Binding) []libraryIdentity {
 }
 
 func newLibraryFinding(health *storage.EntryHealth, job *reacquire.Job, file storage.BrokenFile) libraryFinding {
-	finding := libraryFinding{File: file, Category: "pending"}
+	finding := libraryFinding{File: file, Category: "inconclusive"}
 	finding.Label = path.Base(path.Dir(file.SourcePath)) + " / " + path.Base(file.SourcePath)
 	if file.SourcePath == "" {
 		finding.Label = fmt.Sprintf("Media %d", file.MediaID)
@@ -221,6 +255,11 @@ func newLibraryFinding(health *storage.EntryHealth, job *reacquire.Job, file sto
 		finding.Job = &summary
 	}
 	finding.Season = libraryFindingSeason(file)
+	if health != nil && health.LibraryRemoved && health.LibraryArchived && !health.LibraryPaused &&
+		(job == nil || job.Status == reacquire.StatusCancelled || job.Status == reacquire.StatusReady) {
+		finding.Category = "archived"
+		return finding
+	}
 	if job != nil && job.Status == reacquire.StatusReady && health != nil {
 		sampled := health.PackSampleJobID != "" && health.PackSampleJobID == job.ID
 		hasImportTime := !job.CompletedAt.IsZero()
@@ -238,10 +277,15 @@ func newLibraryFinding(health *storage.EntryHealth, job *reacquire.Job, file sto
 		finding.Category = "resolved"
 		return finding
 	}
-	if job == nil {
+	if job == nil || job.Status == reacquire.StatusCancelled {
+		if health != nil && health.Status == storage.HealthBroken {
+			finding.Category = "broken"
+		}
 		return finding
 	}
 	switch job.Status {
+	case reacquire.StatusQueued, reacquire.StatusRetryScheduled:
+		finding.Category = "pending"
 	case "needs_attention", "failed":
 		finding.Category = "attention"
 	case "resolving", "invalidating", "blocklisting", "searching", "waiting_for_grab", "waiting_for_download", "waiting_for_import", "ready":

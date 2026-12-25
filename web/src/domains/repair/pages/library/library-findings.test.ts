@@ -39,6 +39,18 @@ test('findings responses must be bounded pages', () => {
   expect(libraryFindingsPageSchema.safeParse({ incidents: [], jobs: [] }).success).toBe(false);
 });
 
+test('findings separate uncertain reads, confirmed failures and archived files from queued work', () => {
+  const counts = { broken: 2, inconclusive: 500, archived: 24, pending: 1, active: 3, attention: 0, resolved: 8 };
+  const page = libraryFindingsPageSchema.parse({
+    findings: ['broken', 'inconclusive', 'archived'].map((category) => ({
+      ...finding, category, skippedEpisodes: 7,
+    })),
+    counts, page: 1, total: 3, limit: 50, maxRetries: 3,
+  });
+  expect(page.counts).toEqual(counts);
+  expect(page.findings[0]?.skippedEpisodes).toBe(7);
+});
+
 test('read percentages use the completed sample and never round failures up to a perfect score', () => {
   expect(auditReadPercentage({ probed: 12486, healthy: 12479 })).toBe(99.94);
   expect(auditReadPercentage({ probed: 0, healthy: 0 })).toBeNull();

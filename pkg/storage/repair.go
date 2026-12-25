@@ -259,16 +259,18 @@ type EntryHealth struct {
 	DisplayName     string `json:"display_name,omitempty"`
 	PackSampleJobID string `json:"pack_sample_job_id,omitempty"`
 	// LibraryFile retains identity for rechecks, even after a successful read.
-	LibraryPaused  bool            `json:"library_paused,omitempty"`
-	LibraryRemoved bool            `json:"library_removed,omitempty"`
-	LibraryFile    *BrokenFile     `json:"library_file,omitempty"`
-	Protocol       config.Protocol `json:"protocol,omitempty"`
-	Status         HealthStatus    `json:"status"`
-	Fingerprint    string          `json:"fingerprint,omitempty"`
-	FileCount      int             `json:"file_count"`
-	BrokenCount    int             `json:"broken_count"`
-	BrokenFiles    []BrokenFile    `json:"broken_files,omitempty"`
-	FailureReason  string          `json:"failure_reason,omitempty"`
+	LibraryPaused         bool            `json:"library_paused,omitempty"`
+	LibraryRemoved        bool            `json:"library_removed,omitempty"`
+	LibraryArchived       bool            `json:"library_archived,omitempty"`
+	LibrarySkippedEntries []string        `json:"library_skipped_entries,omitempty"`
+	LibraryFile           *BrokenFile     `json:"library_file,omitempty"`
+	Protocol              config.Protocol `json:"protocol,omitempty"`
+	Status                HealthStatus    `json:"status"`
+	Fingerprint           string          `json:"fingerprint,omitempty"`
+	FileCount             int             `json:"file_count"`
+	BrokenCount           int             `json:"broken_count"`
+	BrokenFiles           []BrokenFile    `json:"broken_files,omitempty"`
+	FailureReason         string          `json:"failure_reason,omitempty"`
 
 	Dirty       bool   `json:"dirty"`
 	DirtyReason string `json:"dirty_reason,omitempty"`

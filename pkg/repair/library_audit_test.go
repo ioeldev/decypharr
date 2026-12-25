@@ -264,6 +264,16 @@ func TestLibraryAuditRetainsRemovedIncidents(t *testing.T) {
 	if err != nil || !retained.LibraryRemoved || retained.Status != storage.HealthUnknown || len(retained.BrokenFiles) != 0 || retained.LastFailedAt.IsZero() {
 		t.Fatalf("removed incident lost history or stayed actionable: %+v %v", retained, err)
 	}
+	for _, full := range []bool{false, true} {
+		if _, err := service.RunNow(RunOptions{AutoRepair: new(false), IgnoreLastChecked: full}); err != nil {
+			t.Fatal(err)
+		}
+		service.runWG.Wait()
+		result, err := store.GetEntryHealth(health.EntryName)
+		if err != nil || result.LibraryArchived != full {
+			t.Fatalf("full audit %v produced unexpected archive state: %+v %v", full, result, err)
+		}
+	}
 }
 
 func TestLibraryAuditCancellationIsNotReportedAsSuccess(t *testing.T) {

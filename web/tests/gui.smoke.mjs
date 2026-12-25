@@ -79,7 +79,7 @@ try {
           const samples = [
             ['Silo', 'S02E03', 'attention', 'needs_attention', 'library_target_missing'],
             ['Silo', 'S02E04', 'active', 'waiting_for_download', 'library_target_missing'],
-            ['Arrival (2016)', '', 'pending', null, 'library_file_too_small'],
+            ['Arrival (2016)', '', 'broken', null, 'library_file_too_small'],
             ['Severance', 'S01E07', 'active', 'searching', 'library_short_read'],
             ['Dune Part Two (2024)', '', 'active', 'ready', 'library_target_missing'],
             ['The Bear', 'S03E02', 'resolved', 'ready', ''],
@@ -89,13 +89,13 @@ try {
             const season = episode ? Number(episode.slice(1,3)) : null;
             const sourcePath = episode ? `/tv/${title}/Season ${season}/${title}.${episode}.mkv` : `/movies/${title}/${title}.mkv`;
             return {
-              label: title + (episode ? ' · ' + episode : ''), category, season,
+              label: title + (episode ? ' · ' + episode : ''), category, season, skippedEpisodes: index === 1 ? 3 : undefined,
               file: { arr_name: episode ? 'Sonarr' : 'Radarr', arr_kind: episode ? 'sonarr' : 'radarr', media_id: index < 2 ? 9 : index, source_path: sourcePath },
               health: { entry_name: 'library:' + index, status: failure ? 'broken' : 'healthy', failure_reason: failure, pack_sample_job_id: index === 5 ? 'job-5' : undefined },
               job: status ? { id: index === 0 ? 'job' : 'job-' + index, status } : null,
             };
           });
-          return route.fulfill({ json: { ...fixture, findings, total: findings.length, counts: { attention: 1, active: 3, resolved: 1, pending: 2 } } });
+          return route.fulfill({ json: { ...fixture, findings, total: findings.length, counts: { broken: 1, inconclusive: 0, archived: 24, attention: 1, active: 3, resolved: 1, pending: 1 } } });
         }
         const findings = Array.from({ length: search ? 1 : 50 }, (_, index) => ({
           ...fixture.findings[0], label: search || `Example file ${pageNumber}-${index}`,
@@ -212,6 +212,9 @@ try {
         await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
         await page.screenshot({animations: 'disabled', path: `/tmp/decypharr-library-audit-${prefix ? 'base' : 'root'}.png`,fullPage:true});
         await page.getByText('99.94%', { exact: true }).waitFor();
+        await page.getByText(/3 episodes skipped ·/).first().waitFor();
+        await page.getByRole('radio', { name: /Inconclusive\s*0/ }).waitFor({ state: 'attached' });
+        await page.getByRole('radio', { name: /Archived\s*24/ }).waitFor({ state: 'attached' });
         await page.setViewportSize({ width: 375, height: 812 });
         await page.screenshot({ animations: 'disabled', path: `/tmp/decypharr-library-mobile-${prefix ? 'base' : 'root'}.png`, fullPage:true });
         await page.setViewportSize({ width: 1440, height: 1000 });

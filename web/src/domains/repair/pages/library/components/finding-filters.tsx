@@ -1,15 +1,29 @@
 import { NativeSelect, NativeSelectOption } from '@/shared/components/ui/native-select';
-import { CircleCheck, CircleAlert, Clock3, Layers, RefreshCw } from 'lucide-react';
+import { Archive, CircleCheck, CircleAlert, CircleHelp, Clock3, Layers, RefreshCw, Unlink } from 'lucide-react';
 import { cn } from '@/shared/lib/classes';
 import type { FindingCounts, FindingFilter } from '../library-findings';
 
 const categories = [
   { value: 'all', label: 'All findings', icon: Layers, color: 'text-foreground' },
+  { value: 'broken', label: 'Broken', icon: Unlink, color: 'text-destructive' },
+  { value: 'inconclusive', label: 'Inconclusive', icon: CircleHelp, color: 'text-warning-foreground' },
   { value: 'attention', label: 'Needs review', icon: CircleAlert, color: 'text-destructive' },
   { value: 'pending', label: 'Pending', icon: Clock3, color: 'text-warning-foreground' },
   { value: 'active', label: 'Recovering', icon: RefreshCw, color: 'text-info-foreground' },
   { value: 'resolved', label: 'Resolved', icon: CircleCheck, color: 'text-success-foreground' },
+  { value: 'archived', label: 'Archived', icon: Archive, color: 'text-muted-foreground' },
 ] as const;
+
+const filterDescriptions: Record<FindingFilter, string> = {
+  all: 'Findings from all audits, excluding archived files.',
+  broken: 'Confirmed failures awaiting repair. Follow replacement requests under Pending or Recovering.',
+  inconclusive: 'Decypharr could not verify these files. The next audit will try again. An uncertain read alone cannot trigger a replacement.',
+  attention: 'Review the recovery error or the read check after import.',
+  pending: 'These recovery jobs are queued or waiting for their next attempt.',
+  active: 'Replacement searches, downloads, imports and read checks in progress.',
+  resolved: 'These files became readable again. Full audits retire resolved findings after 30 days.',
+  archived: 'Sonarr or Radarr no longer lists these files. Their last known results are kept for reference.',
+};
 
 type FindingFiltersProps = {
   counts?: FindingCounts;
@@ -19,7 +33,7 @@ type FindingFiltersProps = {
 
 export default function FindingFilters({ counts, filter, onChange }: FindingFiltersProps) {
   const totals = counts
-    ? { ...counts, all: counts.attention + counts.pending + counts.active + counts.resolved }
+    ? { ...counts, all: counts.broken + counts.inconclusive + counts.attention + counts.pending + counts.active + counts.resolved }
     : undefined;
 
   return (
@@ -69,6 +83,7 @@ export default function FindingFilters({ counts, filter, onChange }: FindingFilt
           </label>
         ))}
       </fieldset>
+      <p className="basis-full text-xs text-muted-foreground">{filterDescriptions[filter]}</p>
     </>
   );
 }

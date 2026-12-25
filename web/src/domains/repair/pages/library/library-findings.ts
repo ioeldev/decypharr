@@ -2,7 +2,15 @@ import { z } from 'zod';
 import { jsonObjectSchema, stringValue, type JsonObject } from '../../../../shared/api/json-response';
 
 const count = z.number().int().nonnegative();
-const countsSchema = z.object({ attention: count, pending: count, active: count, resolved: count });
+const countsSchema = z.object({
+  broken: count.default(0),
+  inconclusive: count.default(0),
+  attention: count,
+  pending: count,
+  active: count,
+  resolved: count,
+  archived: count.default(0),
+});
 export type FindingCounts = z.infer<typeof countsSchema>;
 export type FindingFilter = keyof FindingCounts | 'all';
 
@@ -10,7 +18,10 @@ export const libraryFindingsPageSchema = z.object({
   counts: countsSchema.optional(),
   findings: z.array(z.object({
     health: jsonObjectSchema.nullable(), job: jsonObjectSchema.nullable(), file: jsonObjectSchema,
-    label: z.string(), category: z.enum(['pending', 'resolved', 'attention', 'active']), season: z.number().nullable(),
+    label: z.string(),
+    category: z.enum(['broken', 'inconclusive', 'pending', 'resolved', 'attention', 'active', 'archived']),
+    season: z.number().nullable(),
+    skippedEpisodes: count.optional(),
   })).max(100),
   total: z.number().int().nonnegative(), page: z.number().int().positive(),
   limit: z.number().int().positive().max(100), maxRetries: z.number().int().nonnegative(),

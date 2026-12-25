@@ -208,6 +208,7 @@ func (r *Service) saveHealth(state *storage.EntryHealth) {
 			state.StatusChangedAt = old.StatusChangedAt
 			if old.Status != state.Status || old.FailureReason != state.FailureReason || old.LibraryRemoved != state.LibraryRemoved {
 				state.StatusChangedAt = time.Now()
+				state.LibraryArchived = false
 			} else if state.StatusChangedAt.IsZero() {
 				// Freeze the last known snapshot for legacy findings; a recheck
 				// with the same diagnosis is not a new state change.
