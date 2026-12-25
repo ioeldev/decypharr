@@ -84,11 +84,15 @@ func (s *Service) enqueue(request Request, binding Binding) (*Job, error) {
 	if binding.DownloadID != "" {
 		bindings = s.index.ByDownloadID(binding.ArrName, binding.DownloadID)
 	}
-	replaceLibrarySeason := request.LibraryAudit && request.Cause == CauseRepair &&
-		binding.ArrType == arr.Sonarr && config.Get().Repair.ReplaceWholeSeason
+	libraryRepair := request.LibraryAudit && request.Cause == CauseRepair
+	replaceLibrarySeason := libraryRepair && binding.ArrType == arr.Sonarr && config.Get().Repair.ReplaceWholeSeason
 	bindings = slices.DeleteFunc(bindings, func(candidate Binding) bool {
 		if !candidate.AuthorizesMutation() {
 			return true
+		}
+		// A shared download must not turn a single movie slot into a collection.
+		if libraryRepair && binding.ArrType == arr.Radarr {
+			return candidate.MovieID != binding.MovieID
 		}
 		// Library audits stop at the first broken file in each season. Keep
 		// multi-season downloads scoped to that season so snapshotSeason can
@@ -475,11 +479,14 @@ func (s *Service) nextJob() (Job, bool) {
 		if !ok || !job.Status.dispatchable() || job.Paused || job.RetryAt.After(s.now()) {
 			continue
 		}
-		if job.Cause == CauseRepair && job.newDispatch() && (policyErr != nil || policy.Paused || inFlight >= policy.MaxActive || s.now().Before(nextAllowed)) {
-			continue
-		}
-		if job.Cause == CauseRepair && job.newDispatch() && scopeBlocked(job) {
-			continue
+		if job.Cause == CauseRepair && job.newDispatch() {
+			activeLimit := policy.MaxActive
+			if job.LibraryAudit {
+				activeLimit = min(activeLimit, libraryRecoveryLimit)
+			}
+			if policy.Paused || inFlight >= activeLimit || s.now().Before(nextAllowed) || scopeBlocked(job) {
+				continue
+			}
 		}
 		if !found || job.UpdatedAt.Before(next.UpdatedAt) {
 			next = cloneJob(job)

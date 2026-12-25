@@ -28,7 +28,10 @@ func TestLibraryAuditSafetyThresholds(t *testing.T) {
 		{50, 1, 4, true},
 		{51, 5, 0, false},
 		{46000, 99, 0, false},
-		{46000, 100, 0, true},
+		{46000, 100, 0, false},
+		{16987, 147, 8, false},
+		{46557, 4655, 0, false},
+		{46557, 4655, 1, true},
 		{46000, 1, 25000, true},
 	} {
 		stats := storage.RepairRunStats{Probed: test.probed, Broken: test.broken, Unknown: test.unknown}
@@ -183,14 +186,54 @@ func TestLibraryNotificationDistinguishesRestoredFromQueued(t *testing.T) {
 }
 
 func TestLibrarySweepLimitsEntireSeasonImpact(t *testing.T) {
-	run := &storage.RepairRun{Stats: storage.RepairRunStats{Probed: 46000, Broken: 2}, LibraryReport: &storage.LibraryAuditReport{}}
-	first := &storage.BrokenFile{ArrKind: storage.ArrKindSonarr, MediaID: 1, SeasonNumber: 1}
-	second := &storage.BrokenFile{ArrKind: storage.ArrKindSonarr, MediaID: 1, SeasonNumber: 2}
-	sweep := &librarySweep{run: run, pending: [][]*storage.EntryHealth{
-		{{LibraryFile: first}}, {{LibraryFile: second}},
-	}}
-	if !sweep.holdRepairs(map[librarySeason]int{seasonOf(first): 32, seasonOf(second): 68}) || run.LibraryReport.RepairScope != 100 {
-		t.Fatalf("missed whole-season impact: %+v", run.LibraryReport)
+	for _, test := range []struct {
+		candidates, scope, limit int
+		hold                     bool
+	}{
+		{250, 99, 100, false},
+		{250, 100, 100, true},
+		{46557, 100, 4656, false},
+		{46557, 4655, 4656, false},
+		{46557, 4656, 4656, true},
+	} {
+		stats := storage.RepairRunStats{Candidates: test.candidates, Probed: test.candidates - test.scope + 2, Broken: 2}
+		report := &storage.LibraryAuditReport{}
+		first := &storage.BrokenFile{ArrKind: storage.ArrKindSonarr, MediaID: 1, SeasonNumber: 1}
+		second := &storage.BrokenFile{ArrKind: storage.ArrKindSonarr, MediaID: 1, SeasonNumber: 2}
+		sweep := &librarySweep{run: &storage.RepairRun{Stats: stats, LibraryReport: report}, pending: [][]*storage.EntryHealth{
+			{{LibraryFile: first}}, {{LibraryFile: second}},
+		}}
+		sizes := map[librarySeason]int{seasonOf(first): 32, seasonOf(second): test.scope - 32}
+		if sweep.holdRepairs(sizes) != test.hold || report.RepairScope != test.scope || report.RepairScopeLimit != test.limit {
+			t.Errorf("unexpected whole-season impact for %+v: %+v", test, report)
+		}
+	}
+}
+
+func TestLibrarySweepLargeBacklogCountsMoviesAndWholeSeasons(t *testing.T) {
+	run := &storage.RepairRun{
+		Stats:         storage.RepairRunStats{Candidates: 46557, Probed: 45557, Broken: 160, Unknown: 9, SkippedSeason: 1000},
+		LibraryReport: &storage.LibraryAuditReport{AutoRepair: true},
+	}
+	sweep := &librarySweep{run: run}
+	sizes := make(map[librarySeason]int)
+	for id := 1; id <= 160; id++ {
+		file := &storage.BrokenFile{ArrKind: storage.ArrKindRadarr, MediaID: id}
+		if id <= 100 {
+			file.ArrKind = storage.ArrKindSonarr
+			file.SeasonNumber = 1
+			sizes[seasonOf(file)] = 11
+		}
+		sweep.pending = append(sweep.pending, []*storage.EntryHealth{{LibraryFile: file}})
+	}
+	if sweep.holdRepairs(sizes) || run.LibraryReport.RepairScope != 1160 {
+		t.Fatalf("ordinary backlog held or counted incorrectly: %+v", run.LibraryReport)
+	}
+
+	// A later pass after original-file restoration must not count the same season twice.
+	sweep.pending = sweep.pending[:1]
+	if sweep.holdRepairs(sizes) || run.LibraryReport.RepairScope != 1160 {
+		t.Fatalf("counted an affected season twice: %+v", run.LibraryReport)
 	}
 }
 

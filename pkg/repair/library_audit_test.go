@@ -400,6 +400,9 @@ func TestLibraryAuditConcurrentCountsAndDuplicateSelection(t *testing.T) {
 		if saved.LibraryReport == nil || saved.LibraryReport.RepairsHeld != autoRepair {
 			t.Fatalf("expected automatic repairs to be held during a widespread failure: %+v", saved.LibraryReport)
 		}
+		if autoRepair && saved.LibraryReport.SuspectLimit != 5 {
+			t.Fatalf("missing read protection threshold: %+v", saved.LibraryReport)
+		}
 		wantNew := 16
 		if autoRepair {
 			wantNew = 0 // The previous check already found all 16 failures.

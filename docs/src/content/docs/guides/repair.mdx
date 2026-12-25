@@ -105,10 +105,15 @@ holds automatic repairs for that audit if any of the following apply.
 
 - At least five reads failed or were inconclusive and together they account
   for 10% or more of the checked files.
-- At least 100 reads failed or were inconclusive, regardless of library size.
-- The estimated replacement scope reaches 100 files. With **Replace Whole
-  Season** enabled, this includes all imported files in each affected Sonarr
-  season enumerated by the scan, including fresh and skipped episodes.
+- Replacements could affect at least 100 files **and** at least 10% of the
+  files selected for this audit. With **Replace Whole Season** enabled, the
+  estimate counts every imported file in each affected Sonarr season once,
+  including fresh and skipped episodes.
+
+For example, an audit of 46,557 selected files reaches the replacement
+threshold at 4,656 affected files. Decypharr calculates the read failure rate
+separately using the number of files it actually checked. The audit report
+shows which threshold triggered a hold.
 
 Check the mount, provider and affected seasons before requesting replacements.
 A hold affects new requests from this audit. It leaves existing jobs and
@@ -257,11 +262,19 @@ new recoveries and stop the audit separately if needed.
 
 ## Repair dispatch queue
 
-**Repair all broken entries** and auto-repair enqueue durable Arr recovery jobs. Completing the
-health-check run means recovery has been requested; it does not mean every media
-file has been replaced. Track actual imports in **Recovery jobs**.
+**Repair all broken entries** and auto-repair enqueue durable Arr recovery jobs.
+Track queued replacements and completed imports separately in **Recovery jobs**.
 
-New automatic repair jobs share a global dispatch policy across Sonarr and Radarr:
+Library repairs start in batches of up to **20 jobs** across Sonarr and Radarr.
+With **Replace Whole Season** enabled, a movie or an affected season consumes
+one slot. The queue can show more than 20 waiting jobs. After 20 library starts
+or a full shared batch, the queue waits for the configured batch pause. It
+resumes automatically as capacity becomes available. A new library job waits
+while 20 repair slots are occupied. Lower configured limits always apply.
+The batch counters and cooldown survive restarts. Scheduled retries count as
+new starts. Files restored immediately during the audit bypass the Arr queue.
+
+New automatic repair jobs share a global dispatch policy across Sonarr and Radarr.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

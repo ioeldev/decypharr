@@ -149,6 +149,18 @@ export default function RecoveryQueue() {
             </div>
           ))}
         </dl>
+        {numberValue(status.library_batch_size) > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="font-medium tabular-nums">
+              Library batch · {numberValue(status.library_in_batch)} of{' '}
+              {numberValue(status.library_batch_size)} started
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Up to {numberValue(status.library_max_active)} active ·{' '}
+              {stringValue(status.batch_pause).replace(/m0s$/, 'm')} pause between batches
+            </span>
+          </div>
+        ) : null}
         {summary.total > 0 ? (
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

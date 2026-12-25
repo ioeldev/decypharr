@@ -42,3 +42,18 @@ test('season impact warning distinguishes affected files from failed reads', () 
   const library_report = { ...audit.library_report, repairs_held: true, repair_scope: 120 };
   expect(auditWarning({ ...audit, library_report })).toContain('120 files');
 });
+
+test('protection warnings use the recorded threshold for the reason that stopped the audit', () => {
+  const report = { repairs_held: true, repair_scope: 126, repair_scope_limit: 100 };
+  const scopeWarning = auditWarning({ ...audit, library_report: report });
+  expect(scopeWarning).toContain('126 files');
+  expect(scopeWarning).toContain('threshold was 100');
+
+  const readWarning = auditWarning({
+    ...audit,
+    stats: { broken: 7, unknown: 2, probed: 72 },
+    library_report: { ...report, suspect_limit: 8 },
+  });
+  expect(readWarning).toContain('9 of 72 reads');
+  expect(readWarning).toContain('threshold was 8');
+});

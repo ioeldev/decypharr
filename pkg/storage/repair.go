@@ -65,14 +65,16 @@ type RepairRunStats struct {
 // LibraryAuditReport is absent on older sweeps and provider checks.
 // Changes describe reads in this run. Queued work can finish independently.
 type LibraryAuditReport struct {
-	Targeted      bool `json:"targeted,omitempty"`
-	AutoRepair    bool `json:"auto_repair"`
-	NewBroken     int  `json:"new_broken"`
-	ReadableAgain int  `json:"readable_again"`
-	Timeouts      int  `json:"timeouts"`
-	Retried       int  `json:"retried"`
-	RepairsHeld   bool `json:"repairs_held"`
-	RepairScope   int  `json:"repair_scope,omitempty"`
+	Targeted         bool `json:"targeted,omitempty"`
+	AutoRepair       bool `json:"auto_repair"`
+	NewBroken        int  `json:"new_broken"`
+	ReadableAgain    int  `json:"readable_again"`
+	Timeouts         int  `json:"timeouts"`
+	Retried          int  `json:"retried"`
+	RepairsHeld      bool `json:"repairs_held"`
+	SuspectLimit     int  `json:"suspect_limit,omitempty"`
+	RepairScope      int  `json:"repair_scope,omitempty"`
+	RepairScopeLimit int  `json:"repair_scope_limit,omitempty"`
 }
 
 // RepairRun is the append-only history record produced by a single sweep.

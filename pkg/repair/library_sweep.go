@@ -19,8 +19,6 @@ type librarySweep struct {
 	retries []*storage.EntryHealth
 }
 
-const libraryRepairLimit = 100
-
 var errLibraryBusy = errors.New("library_io_busy: all read workers remained occupied for 30 seconds")
 
 func (r *Service) executeLibraryAudit(ctx context.Context, run *storage.RepairRun, opts RunOptions, stop *repairStopState) {
@@ -197,17 +195,22 @@ func (s *librarySweep) retryTransientReads(ctx context.Context) error {
 	return nil
 }
 
-// Count inconclusive reads as evidence of a possible storage outage. An
-// absolute ceiling also protects large libraries where 10% is thousands.
+// Round up so that a scan just below 10% is still eligible for recovery.
+func librarySafetyThreshold(files, minimum int) int {
+	return max(minimum, (files+9)/10)
+}
+
+// Inconclusive reads can indicate a storage outage.
 func holdLibraryRepairs(stats storage.RepairRunStats) bool {
-	suspect := stats.Broken + stats.Unknown
-	return suspect >= libraryRepairLimit || (suspect >= 5 && suspect*10 >= stats.Probed)
+	return stats.Broken+stats.Unknown >= librarySafetyThreshold(stats.Probed, 5)
 }
 
 func (s *librarySweep) holdRepairs(seasonSizes map[librarySeason]int) bool {
 	report := s.run.LibraryReport
-	if holdLibraryRepairs(s.run.Stats) {
+	stats := s.run.Stats
+	if holdLibraryRepairs(stats) {
 		report.RepairsHeld = true
+		report.SuspectLimit = librarySafetyThreshold(stats.Probed, 5)
 		return true
 	}
 	// The first broken episode in each season represents all its imported
@@ -226,7 +229,10 @@ func (s *librarySweep) holdRepairs(seasonSizes map[librarySeason]int) bool {
 			report.RepairScope += len(group)
 		}
 	}
-	report.RepairsHeld = report.RepairScope >= libraryRepairLimit
+	// Use the original selection, including skipped siblings. Keep the
+	// existing allowance for a normal season in a small or targeted audit.
+	report.RepairScopeLimit = librarySafetyThreshold(stats.Candidates, 100)
+	report.RepairsHeld = report.RepairScope >= report.RepairScopeLimit
 	return report.RepairsHeld
 }
 

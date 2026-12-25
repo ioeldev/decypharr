@@ -33,6 +33,9 @@ try {
     '/debug/stats': { memory: { alloc: 123 }, mount: { type: 'dfs' }, debrids: [], usenet: { providers: [] }, access: { webdav: { enabled: true, path: '/webdav' } } },
   };
   for (const prefix of ['', '/base']) {
+    Object.assign(fixtures['/api/arr/reacquire/queue'], {
+      library_batch_size: 20, library_in_batch: 7, library_max_active: 10, batch_pause: '2m0s',
+    });
     fixtures['/api/arr/reacquire/jobs'][0].status = 'needs_attention';
     fixtures['/api/arr/reacquire/queue'].queued = 3;
     fixtures['/api/arr/reacquire/queue'].paused = false;
@@ -258,13 +261,16 @@ try {
         await page.getByText('A distant finding', { exact: true }).waitFor({ state: 'attached' });
         assert.equal(await page.locator('article').count(), 1);
         const runs = fixtures['/api/repair/runs'];
-        runs.unshift({ ...runs[0], id: 'held', stats: {probed: 1000, healthy: 900, broken: 80, unknown: 20}, library_report: {auto_repair: true, new_broken: 65, repairs_held: true} });
+        runs.unshift({ ...runs[0], id: 'held', stats: {probed: 1000, healthy: 900, broken: 80, unknown: 20}, library_report: {auto_repair: true, new_broken: 65, repairs_held: true, suspect_limit: 100} });
         await page.reload();
         await page.getByRole('alert').getByText('Automatic repairs held').waitFor();
+        await page.getByRole('alert').getByText(/safety threshold was 100/).waitFor();
         await page.screenshot({ animations: 'disabled', path: `/tmp/decypharr-audit-held-${prefix ? 'base' : 'root'}.png` });
         runs.shift();
       }
       if (path === '/repair/reacquire') {
+        await page.getByText('Library batch · 7 of 20 started').waitFor();
+        await page.getByText('Up to 10 active · 2m pause between batches').waitFor();
         assert.equal(await page.getByRole('progressbar', { name: 'Imported recovery jobs' }).getAttribute('aria-valuenow'), '25');
         await page.getByRole('button', { name: 'Pause', exact: true }).click();
         await page.getByText('New starts paused', { exact: true }).waitFor();

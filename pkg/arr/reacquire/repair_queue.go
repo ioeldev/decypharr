@@ -15,11 +15,16 @@ import (
 	"github.com/sirrobot01/decypharr/pkg/arr"
 )
 
+// Library audits can submit a large backlog at once. Apply this ceiling at
+// dispatch so queued replacements survive a restart and can still be paused.
+const libraryRecoveryLimit = 20
+
 // Stored separately from job history: clearing terminal jobs must not reset the
 // rate limit, and a restart must retain a batch cooldown already reserved.
 type repairQueueState struct {
-	NextAllowedAt time.Time `json:"next_allowed_at"`
-	InBatch       int       `json:"in_batch"`
+	NextAllowedAt  time.Time `json:"next_allowed_at"`
+	InBatch        int       `json:"in_batch"`
+	LibraryInBatch int       `json:"library_in_batch,omitempty"`
 }
 
 type RepairQueueStatus struct {
@@ -32,6 +37,9 @@ type RepairQueueStatus struct {
 	StatusCounts           map[Status]int       `json:"status_counts"`
 	InFlight               int                  `json:"in_flight"`
 	InBatch                int                  `json:"in_batch"`
+	LibraryInBatch         int                  `json:"library_in_batch"`
+	LibraryBatchSize       int                  `json:"library_batch_size"`
+	LibraryMaxActive       int                  `json:"library_max_active"`
 	NextAllowedAt          time.Time            `json:"next_allowed_at,omitzero"`
 	Interval               string               `json:"interval"`
 	BatchSize              int                  `json:"batch_size"`
@@ -56,7 +64,7 @@ func (s *Service) loadRepairQueue() error {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return fmt.Errorf("decode repair queue state: %w", err)
 	}
-	if state.InBatch < 0 {
+	if state.InBatch < 0 || state.LibraryInBatch < 0 || state.LibraryInBatch > state.InBatch {
 		return errors.New("invalid repair queue batch counter")
 	}
 	s.repairQueueMu.Lock()
@@ -109,6 +117,9 @@ func (s *Service) RepairQueueStatus() RepairQueueStatus {
 		out.Paused = true
 	}
 	out.MaxUncachedRecoveries = policy.MaxUncachedRecoveries
+	out.LibraryInBatch = state.LibraryInBatch
+	out.LibraryBatchSize = min(policy.BatchSize, libraryRecoveryLimit)
+	out.LibraryMaxActive = min(policy.MaxActive, libraryRecoveryLimit)
 	out.StatusCounts = make(map[Status]int)
 	s.jobsMu.RLock()
 	defer s.jobsMu.RUnlock()
@@ -177,9 +188,15 @@ func (s *Service) reserveRepairDispatch(job Job) error {
 		return errors.New("repair queue is waiting for its next dispatch slot")
 	}
 	state.InBatch++
+	if job.LibraryAudit {
+		state.LibraryInBatch++
+	}
 	state.NextAllowedAt = s.now().Add(policy.Interval)
-	if state.InBatch >= policy.BatchSize {
+	// Either limit closes the shared batch. Provider jobs still count towards
+	// the configured queue limit and cannot erase a library cooldown.
+	if state.InBatch >= policy.BatchSize || state.LibraryInBatch >= libraryRecoveryLimit {
 		state.InBatch = 0
+		state.LibraryInBatch = 0
 		state.NextAllowedAt = s.now().Add(max(policy.Interval, policy.BatchPause))
 	}
 	if err := saveRepairQueue(s.repairQueuePath, state); err != nil {

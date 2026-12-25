@@ -49,7 +49,18 @@ export function auditWarning(run: JsonObject): string {
 
   const report = objectValue(run.library_report);
   if (report.repairs_held === true) {
+    const readLimit = numberValue(report.suspect_limit);
+    if (readLimit > 0) {
+      const stats = objectValue(run.stats);
+      const suspect = numberValue(stats.broken) + numberValue(stats.unknown);
+      return `${suspect.toLocaleString()} of ${numberValue(stats.probed).toLocaleString()} reads failed or were inconclusive. The safety threshold was ${readLimit.toLocaleString()}. Check the mount and provider before requesting repairs.`;
+    }
+
     const affected = numberValue(report.repair_scope);
+    const scopeLimit = numberValue(report.repair_scope_limit);
+    if (affected > 0 && scopeLimit > 0)
+      return `Replacing the affected movies and seasons could change ${affected.toLocaleString()} files. The safety threshold was ${scopeLimit.toLocaleString()}. Review these titles before requesting repairs.`;
+
     if (affected > 0)
       return `Repairs could affect ${affected.toLocaleString()} files across the selected seasons and movies. Check the affected titles before replacing files.`;
 
